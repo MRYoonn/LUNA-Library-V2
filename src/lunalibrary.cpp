@@ -2525,6 +2525,20 @@ private:
         connect(worker,&QThread::finished,worker,&QObject::deleteLater);
         worker->start(QThread::LowPriority);
     }
+    // Copy the full stored citation, never the visually elided card label.
+    // Read at invocation so an edited/refreshed record is immediately reflected.
+    void copyBibliography(const QString& path) {
+        const QString citation = luna::Bibliography::citation(
+            bibliography_.record(DocumentClaim::identity(path))).simplified();
+        if (citation.isEmpty()) {
+            QToolTip::showText(QCursor::pos(),
+                QStringLiteral("복사할 서지정보가 없습니다. 먼저 서지정보를 업데이트해 주세요."), this);
+            return;
+        }
+        QGuiApplication::clipboard()->setText(citation);
+        QToolTip::showText(QCursor::pos(),
+            QStringLiteral("서지정보 복사 완료"), this);
+    }
     void editBibliography(const QString& path) {
         const QVariantMap existing = bibliography_.record(DocumentClaim::identity(path));
         QDialog dialog(this);
@@ -3386,6 +3400,15 @@ private:
         list->addAction(undoTrash);
         connect(undoTrash, &QAction::triggered, this, [this] { undoRecentTrash(); });
         connect(copyFiles, &QAction::triggered, this, [this, list] { copySelectedPdfs(list); });
+        auto* copyCitation = new QAction(QStringLiteral("서지정보 복사"), list);
+        copyCitation->setObjectName(QStringLiteral("LunaCopyBibliographyShortcut"));
+        copyCitation->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
+        copyCitation->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        list->addAction(copyCitation);
+        connect(copyCitation, &QAction::triggered, this, [this, list] {
+            if (auto* item = list->currentItem())
+                copyBibliography(item->data(Qt::UserRole).toString());
+        });
         auto* pasteFiles = new QAction(QStringLiteral("현재 폴더에 PDF 붙여넣기"), list);
         pasteFiles->setObjectName(QStringLiteral("LunaPastePdfs"));
         pasteFiles->setShortcut(QKeySequence::Paste);
@@ -3415,6 +3438,9 @@ private:
             auto* renameFromTitle=menu.addAction(QStringLiteral("서지정보 제목으로 실제 PDF 파일명 변경…"));
             renameFromTitle->setObjectName(QStringLiteral("LunaApplyVerifiedPdfFilename"));
             const QVariantMap fileRecord=bibliography_.record(DocumentClaim::identity(path));
+            auto* copyCitation = menu.addAction(QStringLiteral("서지정보 복사 (Ctrl+Shift+C)"));
+            copyCitation->setObjectName(QStringLiteral("LunaCopyBibliography"));
+            copyCitation->setEnabled(!luna::Bibliography::citation(fileRecord).simplified().isEmpty());
             const bool linkedSI=fileRecord.value("manualSI").toBool();
             renameFromTitle->setEnabled(linkedSI ||
                 (!fileRecord.value("title").toString().simplified().isEmpty() &&
@@ -3454,6 +3480,7 @@ private:
                 list->editItem(item);
             }
             else if (chosen == citation) editBibliography(path);
+            else if (chosen == copyCitation) copyBibliography(path);
             else if (chosen == renameFromTitle) {
                 const QString id=DocumentClaim::identity(path);
                 QVariantMap record=bibliography_.record(id);

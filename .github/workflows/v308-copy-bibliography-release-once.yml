@@ -1,0 +1,87 @@
+name: Publish approved LUNA v308 bibliography clipboard release
+on:
+  push:
+    branches: [release/v0.9.0.308-copy-bibliography]
+    paths: [.github/workflows/v308-copy-bibliography-release-once.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: luna-v308-release-once
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MRYoonn/LUNA-Library-V2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: '717c48ce7628593086867584a239210860ff31b8'
+      BUILD_RUN: '46245384201'
+      TAG: 'v0.9.0.308'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify approved exact source and passing Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = MRYoonn/LUNA-Library-V2
+          test "$GITHUB_REF_NAME" = release/v0.9.0.308-copy-bibliography
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = .github/workflows/v308-copy-bibliography-release-once.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.head_sha + ":" + .conclusion + ":" + .path')" = "$SOURCE_SHA:success:.github/workflows/build-windows.yml"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v0.9.0.307
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refuse to overwrite"
+            exit 1
+          fi
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+      - name: Assemble exact CI artifact and verify updater hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name LUNA-Windows-Portable --dir portable
+          python -B -m tools.prepare_release --portable portable --destination dist --tag "$TAG" --source-run "$BUILD_RUN" --commit "$SOURCE_SHA"
+          cd dist
+          sha256sum LUNA-Windows-Portable.zip LUNA-Release.json > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          python - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          m=json.loads(Path('LUNA-Release.json').read_text())
+          assert m['schema']==2 and m['tag']==os.environ['TAG']
+          assert m['source_run']==int(os.environ['BUILD_RUN']) and m['commit']==os.environ['SOURCE_SHA']
+          assert hashlib.sha256(Path(m['zip']).read_bytes()).hexdigest()==m['sha256']
+          with zipfile.ZipFile(m['zip']) as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==sorted(f['path'] for f in m['files'])
+              assert json.loads(z.read('build-info.json'))['version']==m['tag']
+              for f in m['files']:
+                  data=z.read(f['path'])
+                  assert len(data)==f['size'] and hashlib.sha256(data).hexdigest()==f['sha256']
+          PY
+      - name: Stage draft with verified assets and publish stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          랩미팅 자료용 서지정보 복사 기능을 추가했습니다.
+
+          - 논문 카드/목록 우클릭 → 서지정보 복사 또는 Ctrl+Shift+C
+          - 현재 저장된 전체 서지정보를 텍스트로 복사합니다. 수동 수정과 업데이트 결과를 반영합니다.
+          - Ctrl+C의 기존 PDF 파일 복사 동작은 유지합니다.
+          - Windows 전체 빌드, 일반 GUI 실행, 기존 서지정보 회귀 검사 및 패키징 검증 통과.
+          - 새 단축키의 실제 PowerPoint 붙여넣기 및 사용자 PC 자동 업데이트 적용은 별도 미검증입니다.
+          - Windows 검증: https://github.com/MRYoonn/LUNA-Library-V2/actions/runs/46245384201
+          - 변경 PR: https://github.com/MRYoonn/LUNA-Library-V2/pull/128
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "LUNA Library v0.9.0.308 — 서지정보 복사" --notes-file release-notes.md --draft
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/LUNA-Windows-Portable.zip dist/LUNA-Release.json dist/SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name]|sort|join(",")')" = LUNA-Release.json,LUNA-Windows-Portable.zip,SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease]|join(":")')" = true:false
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName,assets

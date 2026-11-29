@@ -23,6 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           python -B tools/preflight_public.py
+          python -m pip install --disable-pip-version-check PyMuPDF==1.28.2
           python -B -m unittest discover -s tests -p 'test_*.py' -q
   native-windows:
     needs: safe-source

@@ -1,13 +1,13 @@
-name: LUNA bibliography clipboard one-shot verification
+name: LUNA PDF foreground one-shot verification
 on:
   push:
-    branches: [build/copy-bibliography-20261129]
+    branches: [fix/pdf-open-foreground-20261203]
     paths: [.github/workflows/copy-bibliography-build-once.yml]
 permissions:
   contents: read
   actions: write
 concurrency:
-  group: luna-copy-bibliography-20261129-validation
+  group: luna-pdf-open-foreground-20261203-validation
   cancel-in-progress: false
 jobs:
   safe-source:
@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Dispatch exact-SHA full Windows bibliography clipboard build
+      - name: Dispatch exact-SHA full Windows PDF foreground build
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$REPO" = MRYoonn/LUNA-Library-V2
-          test "$BRANCH" = build/copy-bibliography-20261129
+          test "$BRANCH" = fix/pdf-open-foreground-20261203
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
           echo "Native Windows full build dispatched for audited source $SOURCE_SHA; no release published"

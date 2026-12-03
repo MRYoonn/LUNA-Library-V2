@@ -2205,14 +2205,24 @@ int runTabbedLibrary(const QStringList& files, const QString& report, bool resto
     NativeTabs host;
     if (windowRelay) {
         windowRelay->setOpenHandler([&host](const QStringList& newFiles) {
-            for (const auto& path : newFiles) host.open(path, "explorer-shell-ipc");
+            // Restore and activate immediately, not after a potentially slow
+            // PDF load. Never make the window permanently always-on-top.
             if (host.isMinimized()) host.showNormal();
             host.show();
-            host.raise();
-            host.activateWindow();
+            QWidget* target = QApplication::activeModalWidget();
+            if (!target) target = &host;
+            target->raise();
+            target->activateWindow();
 #ifdef Q_OS_WIN
-            SetForegroundWindow(reinterpret_cast<HWND>(host.winId()));
+            const HWND hwnd = reinterpret_cast<HWND>(target->winId());
+            if (GetForegroundWindow() != hwnd && !SetForegroundWindow(hwnd)) {
+                // Respect Windows focus-stealing restrictions; signal the user
+                // visibly if foreground activation was denied.
+                FLASHWINFO flash = {sizeof(FLASHWINFO), hwnd, FLASHW_TRAY, 3, 0};
+                FlashWindowEx(&flash);
+            }
 #endif
+            for (const auto& path : newFiles) host.open(path, "explorer-shell-ipc");
         });
     }
     int opened = 0;

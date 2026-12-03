@@ -111,6 +111,24 @@ def run(package: Path, output: Path):
                     if first_process.poll() is not None:
                         raise RuntimeError("First LUNA.exe exited after second PDF launch")
 
+                # Minimize the real primary shell before the external launch;
+                # visibility alone does not prove it was brought to foreground.
+                user = ctypes.WinDLL("user32", use_last_error=True)
+                user.GetForegroundWindow.restype = wintypes.HWND
+                user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+                user.IsIconic.argtypes = [wintypes.HWND]
+                user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+                def primary_is_foreground():
+                    hwnd = user.GetForegroundWindow()
+                    owner = wintypes.DWORD()
+                    if hwnd:
+                        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+                    return owner.value == first_process.pid and not user.IsIconic(hwnd)
+                primary_hwnd = wait_for(lambda: user.GetForegroundWindow() if primary_is_foreground() else None)
+                def minimize_primary():
+                    user.ShowWindowAsync(primary_hwnd, 6)  # SW_MINIMIZE
+                    wait_for(lambda: user.IsIconic(primary_hwnd) and not primary_is_foreground())
+                minimize_primary()
                 shell_launch(second)
                 def distinct_open():
                     rows = read_trace(trace_path)
@@ -118,6 +136,8 @@ def run(package: Path, output: Path):
                                  and e.get("openOrigin") == "explorer-shell-ipc"
                                  and e.get("documents") == 2), None)
                 added = wait_for(distinct_open)
+                wait_for(primary_is_foreground)
+                minimize_primary()
                 shell_launch(second)
                 def duplicate_selected():
                     rows = read_trace(trace_path)
@@ -125,6 +145,7 @@ def run(package: Path, output: Path):
                                  and e.get("openOrigin") == "explorer-shell-ipc"
                                  and e.get("documents") == 2), None)
                 duplicated = wait_for(duplicate_selected)
+                wait_for(primary_is_foreground)
                 initial = next(e for e in read_trace(trace_path)
                                if e.get("event") == "document-open-request"
                                and e.get("openOrigin") == "api-or-startup")
@@ -135,7 +156,8 @@ def run(package: Path, output: Path):
                 assert first_process.poll() is None and visible_windows(first_process.pid), "Original native GUI disappeared"
                 report.update(accepted=True, primaryPid=first_process.pid, finalDocuments=2,
                               distinctPdfJoinedExistingGui=True, repeatedPdfSelectedExistingTab=True,
-                              sourcePdfBytesUnchanged=True, firstWindowStillVisible=True)
+                              sourcePdfBytesUnchanged=True, firstWindowStillVisible=True,
+                              newPdfRestoredForeground=True, duplicatePdfRestoredForeground=True)
     except Exception as error:
         report["error"] = str(error)
         raise

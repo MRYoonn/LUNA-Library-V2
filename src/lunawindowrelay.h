@@ -23,6 +23,9 @@
 #include <QUuid>
 #include <functional>
 #include <memory>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace luna {
 class WindowRelay final : public QObject {
@@ -179,6 +182,19 @@ public:
                 continue;
             }
             connectedOnce = true;
+#ifdef Q_OS_WIN
+            // Explorer starts this short-lived process on the user's behalf.
+            // Delegate any foreground permission it has to the exact pipe
+            // server BEFORE sending the open request (never ASFW_ANY).
+            // Windows may deny the grant; normal tab delivery must still work.
+            ULONG ownerPid = 0;
+            const qintptr descriptor = socket.socketDescriptor();
+            if (descriptor != -1 &&
+                GetNamedPipeServerProcessId(reinterpret_cast<HANDLE>(descriptor), &ownerPid) &&
+                ownerPid != 0 && ownerPid != GetCurrentProcessId()) {
+                AllowSetForegroundWindow(ownerPid);
+            }
+#endif
             if (socket.write(payload) != payload.size() ||
                 !socket.waitForBytesWritten(1000)) continue;
             QByteArray answer;

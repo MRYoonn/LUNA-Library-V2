@@ -1673,7 +1673,7 @@ public:
         auto* expandedDockPoll = new QTimer(this);
         expandedDockPoll->setInterval(200);
         connect(expandedDockPoll, &QTimer::timeout, this, [this] {
-            if (adjustingPanels_ || navigation_->isHidden() || documents_->isHidden()) return;
+            if (adjustingPanels_ || !isVisible() || navigation_->isHidden() || documents_->isHidden()) return;
             auto* dock = qobject_cast<QDockWidget*>(parentWidget());
             if (!dock || !dock->isVisible()) return;
             const int actualWidth = dock->width();
@@ -1885,7 +1885,9 @@ public:
                     collapsedTarget;
                 main->resizeDocks({dock}, {requested}, Qt::Horizontal);
                 QTimer::singleShot(0, this, [this, dock, requested, showNav, showDocs] {
-                    if (!dock->isVisible()) return;
+                    if (!dock->isVisible() || showNav == navigation_->isHidden() ||
+                        showDocs == documents_->isHidden()) return;
+                    const QScopedValueRollback<bool> updating(adjustingPanels_, true);
                     if (auto* main = qobject_cast<QMainWindow*>(dock->parentWidget()))
                         main->resizeDocks({dock}, {requested}, Qt::Horizontal);
                     // QSplitter otherwise remembers the narrowed 36px size and
@@ -1911,6 +1913,7 @@ public:
         if (!navigation_->isHidden() && !documents_->isHidden()) savePanelState();
         navigation_->setVisible(navigation_->isHidden());
         updateMinimum();
+        savePanelVisibility();
     }
     void toggleDocuments() {
         if (!documents_->isHidden()) anchorFoldButton(documentsSlot_, documentsFold_,
@@ -1918,9 +1921,34 @@ public:
         if (!navigation_->isHidden() && !documents_->isHidden()) savePanelState();
         documents_->setVisible(documents_->isHidden());
         updateMinimum();
+        savePanelVisibility();
     }
-    void showBothPanels() { navigation_->show(); documents_->show(); updateMinimum(); }
-    void focusSearch() { documents_->show(); updateMinimum(); query_->setFocus(); query_->selectAll(); }
+    bool navigationExpanded() const { return !navigation_->isHidden(); }
+    bool documentsExpanded() const { return !documents_->isHidden(); }
+    void savePanelVisibility() {
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
+                           QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
+        settings.setValue(QStringLiteral("library/navigationExpanded"), navigationExpanded());
+        settings.setValue(QStringLiteral("library/documentsExpanded"), documentsExpanded());
+        settings.sync();
+    }
+    void restorePanelVisibility() {
+        const QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
+                                 QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
+        const bool nav = settings.value(QStringLiteral("library/navigationExpanded"), true).toBool();
+        const bool docs = settings.value(QStringLiteral("library/documentsExpanded"), true).toBool();
+        if (!nav && navigationExpanded()) anchorFoldButton(navigationSlot_, navigationFold_,
+            QStringLiteral("LunaNavigationCollapseButton"));
+        if (!docs && documentsExpanded()) anchorFoldButton(documentsSlot_, documentsFold_,
+            QStringLiteral("LunaDocumentsCollapseButton"));
+        navigation_->setVisible(nav);
+        documents_->setVisible(docs);
+        updateMinimum();
+    }
+    void focusSearch() {
+        documents_->show(); updateMinimum(); savePanelVisibility();
+        query_->setFocus(); query_->selectAll();
+    }
     QString copyOpenReaderToSelectedFolder(pdfviewer::PDFEditorMainWindow& editor) {
         // The toolbar is shell-owned and shared by all tabs. Never use an old
         // editor or the current paper-list selection as the copy source.
@@ -2059,7 +2087,7 @@ public:
     }
     QLineEdit* searchEdit() const { return query_; }
     void savePanelState() {
-        if (adjustingPanels_ || navigation_->isHidden() || documents_->isHidden()) return;
+        if (adjustingPanels_ || !isVisible() || navigation_->isHidden() || documents_->isHidden()) return;
         QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
                            QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
         const auto sizes = split_->sizes();
@@ -4224,12 +4252,15 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
     focus->setObjectName(QStringLiteral("LunaFocusMode"));
     focus->setCheckable(true);
     QObject::connect(focus, &QAction::toggled, dock, [dock, library, folders, documents](bool enabled) {
-        if (!enabled) {
-            library->showBothPanels();
-            folders->setChecked(true);
-            documents->setChecked(true);
-        }
+        if (enabled) library->savePanelState();
+        else library->updateMinimum();
+        folders->setChecked(library->navigationExpanded());
+        documents->setChecked(library->documentsExpanded());
         dock->setVisible(!enabled);
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
+                           QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
+        settings.setValue(QStringLiteral("library/focusMode"), enabled);
+        settings.sync();
     });
     // Legacy individual panel actions remain available in View, not as three
     // competing permanent controls in the approved interface.
@@ -4394,7 +4425,12 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
     window.restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray());
     // Restore window geometry only; never restore native PDF4QT toolbar state.
-    focus->setChecked(dock->isHidden());
+    // Restore explicit panel preferences after constructing controls and restoring
+    // geometry. Never restore legacy toolbar state or infer focus from visibility.
+    library->restorePanelVisibility();
+    folders->setChecked(library->navigationExpanded());
+    documents->setChecked(library->documentsExpanded());
+    focus->setChecked(settings.value(QStringLiteral("library/focusMode"), false).toBool());
     hideAdvancedToolbars(viewer); // Old saved PDF4QT toolbar rows must not reappear.
     controls->hide(); // Legacy actions remain in View; this empty row has no UI role.
     new WindowState(&window);
@@ -4943,6 +4979,37 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
         restoreNav->isVisible() || restoreDocs->isVisible() ||
         navSlot->x() >= docsSlot->x())
         return fail("Inline restore did not reopen both original panel slots");
+    // Exercise real actions, persisted QSettings, and the same restore routine
+    // invoked during startup. Folded widths must not overwrite expanded widths.
+    auto* layoutPanel = dynamic_cast<LibraryPanel*>(dock->widget());
+    auto* focusMode = window.findChild<QAction*>(QStringLiteral("LunaFocusMode"));
+    if (!layoutPanel || !focusMode) return fail("Layout persistence controls missing");
+    navigationToggle->click();
+    settings.sync();
+    if (settings.value("library/navigationExpanded", true).toBool() ||
+        !settings.value("library/documentsExpanded", false).toBool())
+        return fail("Independent navigation fold not persisted");
+    focusMode->setChecked(true);
+    settings.sync();
+    if (!dock->isHidden() || !settings.value("library/focusMode").toBool())
+        return fail("Focus mode not persisted");
+    focusMode->setChecked(false);
+    QCoreApplication::processEvents();
+    if (!navigation->isHidden() || documents->isHidden() || dock->isHidden())
+        return fail("Focus exit did not preserve independent fold state");
+    documentsToggle->click();
+    settings.sync();
+    if (settings.value("library/documentsExpanded", true).toBool())
+        return fail("Paper list fold not persisted");
+    // Change live widgets without invoking the saving actions, then restore.
+    navigation->show(); documents->show();
+    layoutPanel->restorePanelVisibility();
+    QCoreApplication::processEvents();
+    if (!navigation->isHidden() || !documents->isHidden() ||
+        navSlot->width() != 36 || docsSlot->width() != 36)
+        return fail("Saved folded layout did not restore");
+    restoreNav->click(); restoreDocs->click();
+    QCoreApplication::processEvents();
     // Exercise the real viewport crop and asynchronous hover in the temporary
     // synthetic library. Nothing here reads or modifies a user's library.
     auto* library = dynamic_cast<LibraryPanel*>(dock->widget());

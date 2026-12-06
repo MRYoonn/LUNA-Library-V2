@@ -215,7 +215,23 @@ class LibraryModes(unittest.TestCase):
         self.assertNotIn('addIndependentPanelButtons(corner, row)', self.cpp)
         self.assertIn('navigation_->setVisible(navigation_->isHidden())', self.cpp)
         self.assertIn('documents_->setVisible(documents_->isHidden())', self.cpp)
-        self.assertIn('void focusSearch() { documents_->show(); updateMinimum();', self.cpp)
+        search = self.cpp.split('void focusSearch() {', 1)[1].split('}', 1)[0]
+        for token in ('documents_->show()', 'updateMinimum()', 'savePanelVisibility()', 'query_->setFocus()'):
+            self.assertIn(token, search)
+
+    def test_sidebar_visibility_is_persisted_independently(self):
+        for panel in ('navigationExpanded', 'documentsExpanded'):
+            self.assertIn(f'library/{panel}', self.cpp)
+            self.assertIn(f'bool {panel}() const', self.cpp)
+        self.assertIn('library->restorePanelVisibility();', self.cpp)
+        self.assertIn('library/focusMode', self.cpp)
+        self.assertNotIn('library->showBothPanels()', self.cpp)
+        for name in ('toggleNavigation', 'toggleDocuments'):
+            body = self.cpp.split(f'void {name}() {{', 1)[1].split('}', 1)[0]
+            self.assertIn('savePanelVisibility();', body)
+        tabs = (ROOT/'src/lunatabs.cpp').read_text(encoding='utf-8')
+        self.assertIn('freshProcessSidebarAndFocusLayout', tabs)
+        self.assertIn('savedSidebarLayoutForRestart', tabs)
 
     def test_user_configurable_default_opening_zoom_preserves_restored_view(self):
         for token in (

@@ -1,0 +1,85 @@
+name: Publish approved LUNA v310 sidebar layout release
+on:
+  push:
+    branches: [release/v0.9.0.310-sidebar-layout]
+    paths: [.github/workflows/v310-sidebar-layout-release-once.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: luna-v310-release-once
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MRYoonn/LUNA-Library-V2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 'ef3dbf762402dffa62bc5fd3d4ca84ad3187ea91'
+      BUILD_RUN: '47615437403'
+      TAG: 'v0.9.0.310'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify approved exact source and passing Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = MRYoonn/LUNA-Library-V2
+          test "$GITHUB_REF_NAME" = release/v0.9.0.310-sidebar-layout
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = .github/workflows/v310-sidebar-layout-release-once.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.head_sha + ":" + .conclusion + ":" + .path')" = "$SOURCE_SHA:success:.github/workflows/build-windows.yml"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v0.9.0.309
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refuse to overwrite"
+            exit 1
+          fi
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+      - name: Assemble exact CI artifact and verify updater hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name LUNA-Windows-Portable --dir portable
+          python -B -m tools.prepare_release --portable portable --destination dist --tag "$TAG" --source-run "$BUILD_RUN" --commit "$SOURCE_SHA"
+          cd dist
+          sha256sum LUNA-Windows-Portable.zip LUNA-Release.json > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          python - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          m=json.loads(Path('LUNA-Release.json').read_text())
+          assert m['schema']==2 and m['tag']==os.environ['TAG']
+          assert m['source_run']==int(os.environ['BUILD_RUN']) and m['commit']==os.environ['SOURCE_SHA']
+          assert hashlib.sha256(Path(m['zip']).read_bytes()).hexdigest()==m['sha256']
+          with zipfile.ZipFile(m['zip']) as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==sorted(f['path'] for f in m['files'])
+              assert json.loads(z.read('build-info.json'))['version']==m['tag']
+              for f in m['files']:
+                  data=z.read(f['path'])
+                  assert len(data)==f['size'] and hashlib.sha256(data).hexdigest()==f['sha256']
+          PY
+      - name: Stage draft with verified assets and publish stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          루나를 다시 실행하면 마지막에 사용한 사이드바 상태를 복원합니다.
+
+          - 왼쪽 탐색 패널과 논문 목록의 접힘·펼침 상태를 각각 저장합니다.
+          - 집중 모드를 기억하고, 집중 모드를 해제해도 이전 패널 상태를 유지합니다.
+          - 기존 패널 너비 설정을 유지합니다.
+          - Windows 빌드 및 포터블 패키지 검증: https://github.com/MRYoonn/LUNA-Library-V2/actions/runs/47615437403
+          - 변경 내역: https://github.com/MRYoonn/LUNA-Library-V2/pull/130
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "LUNA Library v0.9.0.310 - 시작 시 사이드바 상태 복원" --notes-file release-notes.md --draft
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/LUNA-Windows-Portable.zip dist/LUNA-Release.json dist/SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name]|sort|join(",")')" = LUNA-Release.json,LUNA-Windows-Portable.zip,SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease]|join(":")')" = true:false
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName,assets

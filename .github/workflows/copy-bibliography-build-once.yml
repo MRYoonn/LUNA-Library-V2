@@ -1,4 +1,4 @@
-name: LUNA sidebar layout persistence one-shot verification
+name: LUNA sidebar layout persistence one-shot verification retry
 on:
   push:
     branches: [fix/remember-sidebar-layout-20261206]

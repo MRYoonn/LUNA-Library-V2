@@ -1053,6 +1053,28 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             return QFileInfo(verifiedName).isFile() ? verifiedName : files[1];
         };
         integrationRequire(tabs && a && integrationWait([&] { return ready(a); }), "Integrated A did not load");
+        if (restore) {
+            // The previous process deliberately exited in focus mode with
+            // navigation folded and papers expanded. Inspect actual startup
+            // widgets before any test changes their state.
+            auto* savedDock = host.findChild<QDockWidget*>(QStringLiteral("LunaLibraryDock"));
+            auto* savedNav = host.findChild<QWidget*>(QStringLiteral("LunaNavigation"));
+            auto* savedDocs = host.findChild<QWidget*>(QStringLiteral("LunaDocuments"));
+            auto* savedFocus = host.findChild<QAction*>(QStringLiteral("LunaFocusMode"));
+            auto* savedNavAction = host.findChild<QAction*>(QStringLiteral("LunaToggleNavigation"));
+            integrationRequire(savedDock && savedNav && savedDocs && savedFocus && savedNavAction &&
+                savedFocus->isChecked() && savedDock->isHidden() &&
+                savedNav->isHidden() && !savedDocs->isHidden() && !savedNavAction->isChecked(),
+                "Last sidebar and focus layout did not survive process restart");
+            savedFocus->setChecked(false);
+            integrationRequire(integrationWait([&] {
+                return !savedDock->isHidden() && savedNav->isHidden() && !savedDocs->isHidden();
+            }), "Restarted focus mode did not preserve prior independent folds");
+            savedNavAction->trigger();
+            integrationRequire(integrationWait([&] { return !savedNav->isHidden(); }),
+                "Restarted folded navigation could not reopen");
+            result["freshProcessSidebarAndFocusLayout"] = true;
+        }
         phase("custom reading toolbar and trailing search/print");
         auto* readerBar=host.findChild<QToolBar*>(QStringLiteral("LunaCommonReaderToolbar"));
         auto* markerMenu=host.findChild<QMenu*>(QStringLiteral("LunaPinnedMarkerMenu"));
@@ -2164,6 +2186,22 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
         integrationRequire(integrationKey('F', true) && integrationWait([&] { for (auto* dialog : sequenceB->findChildren<QDialog*>()) if (dialog->isVisible() && dialog->inherits("pdf::PDFFindTextToolDialog")) { dialog->reject(); return true; } return false; }), "Search failed after destroying the initial Editor");
         host.trace("user-sequence-survivor", sequenceB); result["userSequenceThirdThenInitialEditorDestroyedSurvivorSearch"] = true;
         integrationSurface(sequenceB)->setFocus(); integrationRequire(integrationKey('W', true) && integrationWait([&] { return host.documentCount() == 0 && host.current() == sequenceB; }), "Sequence final close did not retain empty Editor");
+        if (!restore) {
+            auto* savedFocus = host.findChild<QAction*>(QStringLiteral("LunaFocusMode"));
+            auto* savedNav = host.findChild<QWidget*>(QStringLiteral("LunaNavigation"));
+            auto* savedDocs = host.findChild<QWidget*>(QStringLiteral("LunaDocuments"));
+            auto* savedNavAction = host.findChild<QAction*>(QStringLiteral("LunaToggleNavigation"));
+            auto* savedDocsAction = host.findChild<QAction*>(QStringLiteral("LunaToggleDocuments"));
+            integrationRequire(savedFocus && savedNav && savedDocs && savedNavAction && savedDocsAction,
+                "Sidebar persistence test setup missing");
+            savedFocus->setChecked(false);
+            if (!savedNav->isHidden()) savedNavAction->trigger();
+            if (savedDocs->isHidden()) savedDocsAction->trigger();
+            savedFocus->setChecked(true);
+            integrationRequire(savedNav->isHidden() && !savedDocs->isHidden() && savedFocus->isChecked(),
+                "Could not prepare independent sidebar layout before restart");
+            result["savedSidebarLayoutForRestart"] = true;
+        }
         integrationRequire(integrationKey('Q', true) && integrationWait([&] { return !host.isVisible() && host.property("LunaClosing").toBool(); }), "Real Ctrl+Q did not exit LUNA normally");
         result["ctrlQNormalExit"] = true; result["accepted"] = true; phase("passed"); qApp->exit(0);
     } catch (const std::exception& error) {

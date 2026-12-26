@@ -631,7 +631,14 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                 QString text;
                 for (const auto& character : characters) text += character.character;
                 fixtureLines[static_cast<size_t>(pageIndex)] << QStringLiteral("[%1]").arg(text.left(50));
-                if (text != expected) continue;
+                // Raw glyph lines in the Helvetica fixture omit drawn
+                // whitespace; PDFTextFlow reconstructs it for the clipboard.
+                // Only locate glyph geometry here; still compare the complete
+                // clipboard payload with exact spaces and page separators.
+                QString expectedGlyphs = expected;
+                text.remove(QLatin1Char(' '));
+                expectedGlyphs.remove(QLatin1Char(' '));
+                if (text != expectedGlyphs) continue;
                 const auto& endpoint = atEnd ? characters.back() : characters.front();
                 return endpoint.boundingBox.boundingRect().center();
             }
@@ -657,7 +664,11 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         mouse(widget, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
         mouse(widget, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
         key(widget, Qt::Key_C, Qt::ControlModifier);
-        return QApplication::clipboard()->text().trimmed() == crossPageText;
+        const QString copied = QApplication::clipboard()->text().trimmed();
+        if (copied == crossPageText) return true;
+        error = QStringLiteral("Cross-page clipboard mismatch: [%1]")
+            .arg(QString(copied).replace(QLatin1Char('\n'), QStringLiteral("<LF>")).left(160));
+        return false;
     };
     for (const auto mode : {pdf::PageLayout::OneColumn, pdf::PageLayout::TwoPagesLeft}) {
         proxy->setPageLayout(mode);
@@ -673,10 +684,11 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             to = second->pageToDeviceMatrix.map(lastGlyph).toPoint();
             return widget->rect().contains(from) && widget->rect().contains(to);
         })) return fail("Cross-page fixture endpoints are outside the reader");
-        if (!crossPageCopy(from, to) || !crossPageCopy(to, from))
-            return fail(mode == pdf::PageLayout::OneColumn
-                ? "Cross-page clipboard order failed in continuous layout"
-                : "Cross-page clipboard order failed in the two-page view");
+        if (!crossPageCopy(from, to) || !crossPageCopy(to, from)) {
+            error.prepend(mode == pdf::PageLayout::OneColumn ? QStringLiteral("Continuous: ")
+                                                            : QStringLiteral("Two-page: "));
+            return false;
+        }
     }
     proxy->setPageLayout(pdf::PageLayout::OneColumn);
     proxy->zoom(1.0);

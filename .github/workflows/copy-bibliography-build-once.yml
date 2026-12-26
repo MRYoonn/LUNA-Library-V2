@@ -43,4 +43,4 @@ jobs:
           test "$BRANCH" = fix/quiet-highlight-hover-20261226
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
-          echo "Native Windows full build dispatched for audited source $SOURCE_SHA; layout settling in the existing source-size budget; no release published"
+          echo "Native Windows full build dispatched for audited source $SOURCE_SHA; real copy-dialog buttons and layout checks; no release published"

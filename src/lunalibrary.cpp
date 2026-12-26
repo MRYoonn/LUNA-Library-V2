@@ -4979,12 +4979,22 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
         restoreNav->mapTo(dock, QPoint()).x() >= restoreDocs->mapTo(dock, QPoint()).x())
         return fail("Both folded panels did not remain in order beside the PDF");
     restoreNav->click();
-    QCoreApplication::processEvents();
-    if (navigation->isHidden() || !documents->isHidden() || dock->isHidden() ||
-        !restoreDocs->isVisible() || restoreNav->isVisible() ||
-        docsSlot->width() != 36 || navSlot->width() < 225 ||
-        navSlot->x() >= docsSlot->x())
-        return fail("Opening navigation moved the folded paper list or opened the wrong panel");
+    // Dock resize is queued via a zero-delay timer, and Windows may deliver
+    // the resulting layout request on a subsequent event-loop turn.
+    if (!wait([&] {
+        return !navigation->isHidden() && documents->isHidden() && !dock->isHidden() &&
+            restoreDocs->isVisible() && !restoreNav->isVisible() &&
+            docsSlot->width() == 36 && navSlot->width() >= 225 &&
+            navSlot->x() < docsSlot->x();
+    }, 2000)) {
+        error = QStringLiteral("Opening navigation did not restore the panel layout: nav=%1px at %2, "
+                               "papers=%3px at %4, hidden(nav/papers/dock)=%5/%6/%7, "
+                               "restore visible(nav/papers)=%8/%9")
+            .arg(navSlot->width()).arg(navSlot->x()).arg(docsSlot->width()).arg(docsSlot->x())
+            .arg(int(navigation->isHidden())).arg(int(documents->isHidden())).arg(int(dock->isHidden()))
+            .arg(int(restoreNav->isVisible())).arg(int(restoreDocs->isVisible()));
+        return false;
+    }
     restoreDocs->click();
     QCoreApplication::processEvents();
     if (dock->isHidden() || navigation->isHidden() || documents->isHidden() ||

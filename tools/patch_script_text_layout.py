@@ -66,6 +66,23 @@ static bool isLunaInlineScript(const TextCharacter& a, const TextCharacter& b)
     return true;
 }
 
+// Some PDF text runs report advance smaller than their visible glyphs.
+// Recover near-touching fragments of the same horizontal body line without
+// connecting stacked lines or wider gaps between columns.
+static bool isLunaAdjacentBodyRun(const TextCharacter& a, const TextCharacter& b)
+{
+    const qreal size = qMin(a.fontSize, b.fontSize);
+    if (size <= 0.0 || qMax(a.fontSize, b.fontSize) > 1.15 * size ||
+        qAbs(a.position.y() - b.position.y()) > 0.12 * size ||
+        (a.angle > 2.0 && a.angle < 358.0))
+        return false;
+    const QRectF x = a.boundingBox.boundingRect(), y = b.boundingBox.boundingRect();
+    if (!x.isValid() || !y.isValid() || qAbs(a.position.x() - b.position.x()) > 1.55 * size)
+        return false;
+    const qreal overlap = qMin(x.right(), y.right()) - qMax(x.left(), y.left());
+    return overlap >= -0.48 * size && overlap <= 0.35 * qMin(x.width(), y.width());
+}
+
 '''
 INTRO = "/// Nearest character found by the spatial index of text characters\n"
 BEFORE_LINE = r'''            if (info.squaredDistance < maximalDistance * maximalDistance && // 1)
@@ -80,12 +97,17 @@ AFTER_LINE = r'''            const bool nativeSameLine =
             // Adjacent raised/lowered glyphs may be a separate PDF text run.
             // Join them into the same logical line before sorting by X. This
             // preserves Ctrl+C order and the selection/highlighter geometry.
-            if (nativeSameLine || isLunaInlineScript(characters[i], characters[info.index]))
+            if (nativeSameLine || isLunaInlineScript(characters[i], characters[info.index]) ||
+                isLunaAdjacentBodyRun(characters[i], characters[info.index]))
 '''
 BEFORE_SPACE = r'''                    if (!previousCharacter.character.isSpace() && QLineF(previousCharacter.position, currentCharacter.position).length() > previousCharacter.advance * 1.2)
 '''
 AFTER_SPACE = r'''                    if (!previousCharacter.character.isSpace() &&
                         !isLunaInlineScript(previousCharacter, currentCharacter) &&
+                        !(isLunaAdjacentBodyRun(previousCharacter, currentCharacter) &&
+                          currentCharacter.boundingBox.boundingRect().left() -
+                            previousCharacter.boundingBox.boundingRect().right() <=
+                            0.18 * qMin(previousCharacter.fontSize, currentCharacter.fontSize)) &&
                         QLineF(previousCharacter.position, currentCharacter.position).length() >
                             previousCharacter.advance * 1.2)
 '''

@@ -40,7 +40,8 @@ def synthetic_pdf(page_count: int = 1, *, bibliography_author: str | None = None
                   b"BT /F1 16 Tf 40 112 Td (C\\(sp) Tj /F1 10 Tf 6 Ts (3) Tj "
                   b"0 Ts /F1 16 Tf (\\)-H) Tj ET\n"
                   b"BT /F1 16 Tf 40 82 Td (CF) Tj /F1 10 Tf -4 Ts (3) Tj "
-                  b"0 Ts /F1 16 Tf (-H) Tj ET\n")
+                  b"0 Ts /F1 16 Tf (-H) Tj ET\n"
+                  b"BT /F1 10 Tf 200 112 Td (RIGHT COLUMN) Tj ET\n")
         objects.extend([
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 220] "
             b"/Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",

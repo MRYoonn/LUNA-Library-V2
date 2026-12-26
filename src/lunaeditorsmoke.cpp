@@ -12,6 +12,7 @@
 #include "pdfwidgetannotation.h"
 #include "pdfwidgettool.h"
 #include "pdftextlayout.h"
+#include "pdffont.h"
 #include "pdfannotationstyle.h"
 #include "pdfpage.h"
 #include "pdfundoredomanager.h"
@@ -455,6 +456,40 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             .arg(pageNumber->isEnabled());
         return false;
     }
+    checkpoint("Reader phase: same-baseline fragments with short advances");
+    {
+        // Geometry-only independent reproduction: the painted character width
+        // is healthy while several stored advances are short at a run break.
+        pdf::PDFTextLayout layout;
+        QPainterPath outlinePath;
+        outlinePath.addRect(QRectF(0, -2, 5, 10));
+        const pdf::PDFGlyphOutline outline(outlinePath);
+        const auto addRun = [&](const QString& text, qreal x, qreal y, qreal size,
+                                int shortBegin, int shortEnd, qreal advance = 5.5) {
+            for (qsizetype i = 0; i < text.size(); ++i) {
+                pdf::PDFTextCharacterInfo glyph;
+                glyph.character = text[i];
+                glyph.outline = &outline;
+                glyph.fontSize = size;
+                glyph.advance = i >= shortBegin && i < shortEnd ? 1.0 : advance;
+                glyph.matrix.translate(x + 5.5 * i, y);
+                layout.addCharacter(glyph);
+            }
+        };
+        addRun(QStringLiteral("Baseline A "), 20, -100, 10, 9, 11);
+        addRun(QStringLiteral("continues."), 83, -100, 10, 0, 2);
+        addRun(QStringLiteral("Left next."), 20, -113, 10, 0, 0);
+        addRun(QStringLiteral("Right column"), 175, -100, 10, 0, 0);
+        addRun(QStringLiteral("Right next."), 175, -113, 10, 0, 0);
+        addRun(QStringLiteral("[21]"), 139, -96, 6, 0, 0, 4);
+        layout.perform();
+        const QPointF from(18, -94), to(163, -99);
+        for (const auto& endpoints : {qMakePair(from, to), qMakePair(to, from)}) {
+            const auto selection = layout.createTextSelection(0, endpoints.first, endpoints.second);
+            if (layout.getTextFromSelection(selection, 0).trimmed() != QStringLiteral("Baseline A continues.[21]"))
+                return fail("Adjacent body run did not rejoin without crossing columns");
+        }
+    }
     checkpoint("Reader phase: inline superscript/subscript native selection and copy order");
     // Page 2 contains independently typeset raised (sp3) and lowered (CF3)
     // PDF glyph runs. Ctrl+C must not move '3' to another paragraph.
@@ -475,6 +510,59 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             !copied.contains(QStringLiteral("C(sp3)-H")) ||
             !copied.contains(QStringLiteral("CF3-H")))
             return fail("Native inline superscript/subscript lost same-word selection or Ctrl+C reading order");
+    }
+    checkpoint("Reader phase: actual drag and Ctrl+C across marked inline citation");
+    {
+        const QString expected = QStringLiteral("C(sp3)-H");
+        auto* color = action("LunaHighlightSwatch2");
+        auto* undo = action("actionUndo");
+        if (!color || !undo) return fail("Marker or Undo action missing");
+        if (!select->isChecked()) select->trigger();
+        const auto endpoints = [&](QPoint& first, QPoint& last) {
+            const auto view = proxy->getSnapshot();
+            const auto* page = view.getPageSnapshot(1);
+            if (!page) return false;
+            const auto layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
+            for (const auto& block : layout.getTextBlocks()) {
+                for (const auto& line : block.getLines()) {
+                    const auto& chars = line.getCharacters();
+                    QString text;
+                    for (const auto& c : chars) text += c.character;
+                    if (text != expected) continue;
+                    first = page->pageToDeviceMatrix.map(chars.front().boundingBox.boundingRect().center() - QPointF(1.5,0)).toPoint();
+                    last = page->pageToDeviceMatrix.map(chars.back().boundingBox.boundingRect().center() + QPointF(1.5,-2)).toPoint();
+                    return widget->rect().contains(first) && widget->rect().contains(last);
+                }
+            }
+            return false;
+        };
+        const auto copy = [&](bool reverse) {
+            QPoint first, last;
+            if (!waitFor([&] { return endpoints(first, last); })) return false;
+            if (reverse) std::swap(first, last);
+            QApplication::clipboard()->clear();
+            widget->setFocus();
+            mouse(widget, QEvent::MouseButtonPress, first, Qt::LeftButton, Qt::LeftButton);
+            mouse(widget, QEvent::MouseMove, last, Qt::NoButton, Qt::LeftButton);
+            mouse(widget, QEvent::MouseButtonRelease, last, Qt::LeftButton, Qt::NoButton);
+            key(widget, Qt::Key_C, Qt::ControlModifier);
+            return QApplication::clipboard()->text().trimmed() == expected;
+        };
+        const auto count = [&] {
+            int n = 0;
+            for (const auto& a : pdfWidget->getAnnotationManager()->getPageAnnotations(1).annotations)
+                if (a.annotation->getType() == pdf::AnnotationType::Highlight) ++n;
+            return n;
+        };
+        if (!copy(false) || !copy(true) || count() != 0)
+            return fail("Native clipboard order before mark or two-column exclusion failed");
+        color->trigger();
+        if (!waitFor([&] { return count() == 1 && select->isChecked(); }))
+            return fail("Could not mark native citation fixture");
+        if (!copy(false) || !copy(true))
+            return fail("Native clipboard order changed over a saved highlight");
+        undo->trigger();
+        if (!waitFor([&] { return count() == 0; })) return fail("Could not undo fixture highlight");
     }
     pageNumber->setValue(1); QMetaObject::invokeMethod(pageNumber,"editingFinished",Qt::DirectConnection);
     if (!waitFor([&] { const auto pages = pdfWidget->getDrawWidget()->getCurrentPages(); return !pages.empty() && pages.front() == 0; })) return fail("Native page entry did not return to page one");

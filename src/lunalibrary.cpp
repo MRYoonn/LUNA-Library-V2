@@ -4979,11 +4979,12 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
         restoreNav->mapTo(dock, QPoint()).x() >= restoreDocs->mapTo(dock, QPoint()).x())
         return fail("Both folded panels did not remain in order beside the PDF");
     restoreNav->click();
-    QCoreApplication::processEvents();
-    if (navigation->isHidden() || !documents->isHidden() || dock->isHidden() ||
-        !restoreDocs->isVisible() || restoreNav->isVisible() ||
-        docsSlot->width() != 36 || navSlot->width() < 225 ||
-        navSlot->x() >= docsSlot->x())
+    // Allow the queued dock resize to settle before matching the same layout.
+    if (!wait([&] {
+        return !navigation->isHidden() && documents->isHidden() && !dock->isHidden() &&
+            restoreDocs->isVisible() && !restoreNav->isVisible() &&
+            docsSlot->width() == 36 && navSlot->width() >= 225 && navSlot->x() < docsSlot->x();
+    }, 2000))
         return fail("Opening navigation moved the folded paper list or opened the wrong panel");
     restoreDocs->click();
     QCoreApplication::processEvents();

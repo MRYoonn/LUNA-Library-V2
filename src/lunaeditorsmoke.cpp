@@ -522,7 +522,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             const auto view = proxy->getSnapshot();
             const auto* page = view.getPageSnapshot(1);
             if (!page) return false;
-            const auto layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
+            const pdf::PDFTextLayout layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
             for (const auto& block : layout.getTextBlocks()) {
                 for (const auto& line : block.getLines()) {
                     const auto& chars = line.getCharacters();

@@ -49,7 +49,76 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     return source
 
 
+def patch_highlight_hover(root):
+    import hashlib
+    path = root / 'Pdf4QtLibWidgets/sources/pdfwidgetannotation.cpp'
+    raw = path.read_bytes()
+    payload = raw.replace(b'\r\n', b'\n')
+    blob = b'blob ' + str(len(payload)).encode('ascii') + b'\0' + payload
+    if hashlib.sha1(blob).hexdigest() != '14b34064d089e5d7642f3459607c2852b67bfd40':
+        raise ValueError('Unknown PDF4QT annotation widget source')
+    source = payload.decode('utf-8')
+    changes = (
+        ('''            QPainterPath path;
+            path.addRect(annotationRect);
+            path = matrix.map(path);
+
+            if (path.contains(event->pos()))
+            {
+                pageAnnotation.appearance = hoverAppearance;''',
+         '''            // Reject distant annotations before allocating a transformed path.
+            // Keep the exact polygon hit for rotated pages and click/edit behavior.
+            const bool hitsAnnotation = matrix.mapRect(annotationRect).contains(event->pos()) && [&] {
+                QPainterPath path;
+                path.addRect(annotationRect);
+                return matrix.map(path).contains(event->pos());
+            }();
+            const bool quietHighlight = pageAnnotation.annotation->getType() == AnnotationType::Highlight;
+            if (hitsAnnotation)
+            {
+                pageAnnotation.appearance = quietHighlight ? PDFAppeareanceStreams::Appearance::Normal : hoverAppearance;'''),
+        ('''                // Generate tooltip
+                if (m_tooltip.isEmpty())''',
+         '''                // Highlights are visually passive; only explicit clicks expose notes.
+                if (!quietHighlight && m_tooltip.isEmpty())'''),
+        ('''            QPainterPath path;
+            path.addRect(pageAnnotation.annotation->getRectangle());
+            path = matrix.map(path);
+
+            if (!path.contains(widgetPos))''',
+         '''            const QRectF annotationRect = pageAnnotation.annotation->getRectangle();
+            if (!matrix.mapRect(annotationRect).contains(widgetPos))
+            {
+                continue;
+            }
+            QPainterPath path;
+            path.addRect(annotationRect);
+            path = matrix.map(path);
+
+            if (!path.contains(widgetPos))'''),
+        ('''                m_hoveredAnnotation.pageIndex = pageIndex;
+                m_hoveredAnnotation.annotation = pageAnnotation->annotation->getSelfReference();
+
+                if (canTransformAnnotation''',
+         '''                const bool quietHighlight = pageAnnotation->annotation->getType() == AnnotationType::Highlight;
+                if (!quietHighlight)
+                {
+                    m_hoveredAnnotation.pageIndex = pageIndex;
+                    m_hoveredAnnotation.annotation = pageAnnotation->annotation->getSelfReference();
+                }
+
+                if (canTransformAnnotation'''),
+    )
+    for old, new in changes:
+        if source.count(old) != 1:
+            raise ValueError('Non-unique annotation hover anchor')
+        source = source.replace(old, new, 1)
+    newline = b'\r\n' if b'\r\n' in raw else b'\n'
+    path.write_bytes(source.encode('utf-8').replace(b'\n', newline))
+
+
 def apply(root):
+    patch_highlight_hover(root)
     header = (Path(__file__).resolve().parents[1] / 'src/lunaperformance.h').read_bytes()
     def patch(relative, replacements):
         path = root / relative

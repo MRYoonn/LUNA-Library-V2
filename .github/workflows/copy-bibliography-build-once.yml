@@ -1,13 +1,13 @@
-name: LUNA DOI-less bibliography copy verification and portable build
+name: LUNA quiet highlight hover verification and portable build
 on:
   push:
-    branches: [fix/doi-less-bibliography-copy-20261226]
+    branches: [fix/quiet-highlight-hover-20261226]
     paths: [.github/workflows/copy-bibliography-build-once.yml]
 permissions:
   contents: read
   actions: write
 concurrency:
-  group: luna-doi-less-bibliography-copy-20261226-validation
+  group: luna-quiet-highlight-hover-20261226-validation
   cancel-in-progress: false
 jobs:
   safe-source:
@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Dispatch exact-SHA full Windows bibliography copy build
+      - name: Dispatch exact-SHA full Windows highlight hover build
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$REPO" = MRYoonn/LUNA-Library-V2
-          test "$BRANCH" = fix/doi-less-bibliography-copy-20261226
+          test "$BRANCH" = fix/quiet-highlight-hover-20261226
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
           echo "Native Windows full build dispatched for audited source $SOURCE_SHA; no release published"

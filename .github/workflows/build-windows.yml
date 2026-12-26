@@ -926,6 +926,13 @@ jobs:
           python -B -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); print(json.dumps({'exact':d['exact'],'fields':d['fields']})); p=json.load(open(sys.argv[2],encoding='utf-8')); assert not any(v.get('evaluationError') for v in p.values()); assert d['documents']==31; assert d['fields']['doi']['correct']==31; assert d['fields']['title']['correct']>=28; assert d['fields']['documentKind']['correct']>=30; assert d['fields']['authors']['correct']>=20; assert d['exact']>=15; assert all(f['wrong']==0 for f in d['fields'].values()); print('P0: 31 real PDFs, >=20 verified authors, >=15 fully exact, zero wrong automatic fields; see score.json')" "$evidence/score.json" "$evidence/predictions.json"
           if ($LASTEXITCODE -ne 0) { throw 'Goldset identified a wrong automatic DOI/title/last-author; inspect predictions before release' }
 
+      - name: Native highlight hover and annotation round trip
+        if: github.ref_name == 'fix/quiet-highlight-hover-20261226'
+        shell: pwsh
+        run: |
+          python -B tools/smoke_windows.py LUNA-Windows-Portable --screenshots-directory "$env:RUNNER_TEMP/luna-ui/highlight-hover"
+          if ($LASTEXITCODE -ne 0) { throw "Native highlight hover and annotation round trip failed" }
+
       - name: Native Windows Qt 125 and 150 percent layout checks
         shell: pwsh
         run: |

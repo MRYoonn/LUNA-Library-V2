@@ -17,12 +17,14 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     if __package__:
         from .patch_script_text_layout import (
             PINNED_BLOB_SHA1, INTRO, HELPER, BEFORE_LINE, AFTER_LINE,
-            BEFORE_SPACE, AFTER_SPACE, MARKER,
+            BEFORE_SPACE, AFTER_SPACE, MARKER, BEFORE_HORIZONTAL_BLOCK,
+            AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER,
         )
     else:
         from patch_script_text_layout import (
             PINNED_BLOB_SHA1, INTRO, HELPER, BEFORE_LINE, AFTER_LINE,
-            BEFORE_SPACE, AFTER_SPACE, MARKER,
+            BEFORE_SPACE, AFTER_SPACE, MARKER, BEFORE_HORIZONTAL_BLOCK,
+            AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER,
         )
 
     def git_blob_sha(payload: bytes) -> str:
@@ -38,11 +40,13 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     source = normalized.decode('utf-8')
     if source.count(MARKER) != 1:
         raise ValueError('Unrecognized pinned PDFTextLayout source; refuse selection display patch')
-    for exact in (HELPER, AFTER_LINE, AFTER_SPACE):
+    for exact in (HELPER, AFTER_LINE, AFTER_SPACE, AFTER_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_ORDER):
         if source.count(exact) != 1:
             raise ValueError('Unexpected script-patched PDFTextLayout modifications')
     upstream = source.replace(HELPER, '', 1).replace(AFTER_LINE, BEFORE_LINE, 1).replace(
         AFTER_SPACE, BEFORE_SPACE, 1
+    ).replace(AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_BLOCK, 1).replace(
+        AFTER_HORIZONTAL_ORDER, BEFORE_HORIZONTAL_ORDER, 1
     )
     if upstream.count(INTRO) != 1 or git_blob_sha(upstream.encode('utf-8')) != PINNED_BLOB_SHA1:
         raise ValueError('Script-patched PDFTextLayout does not reverse to pinned upstream')

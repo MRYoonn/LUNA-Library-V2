@@ -35,7 +35,9 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         for required in (
             "LUNA_SCRIPT_SELECTION_V1",
-            "ratio < 1.20 || ratio > 2.5",
+            "ratio < 1.10 || ratio > 2.5",
+            "gap > base.fontSize * 0.10",
+            "baselineOffset > base.fontSize * 0.58",
             "smallBox.left() - baseBox.right()",
             "baseBox.left() - smallBox.right()",
             "gap > qMax<qreal>(1.5, base.fontSize * 0.24)",
@@ -54,7 +56,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         original = (
             patch.INTRO + "\n" +
             patch.BEFORE_LINE + "\n" +
-            patch.BEFORE_SPACE + "\n"
+            patch.BEFORE_SPACE + "\n" +
+            patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER
         ).encode("utf-8")
         pinned = patch.PINNED_BLOB_SHA1
         try:
@@ -65,6 +68,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             self.assertIn("const bool nativeSameLine", result)
             self.assertIn("nativeSameLine || isLunaInlineScript", result)
             self.assertIn("!isLunaInlineScript(previousCharacter, currentCharacter)", result)
+            self.assertIn("xMin < xMax && yMin == yMax", result)
+            self.assertIn("horizontalDragHitsBlock || (itLineA == itLineB", result)
             self.assertNotIn(patch.BEFORE_LINE, result)
             self.assertNotIn(patch.BEFORE_SPACE, result)
             with self.assertRaisesRegex(ValueError, "blob SHA mismatch"):
@@ -81,6 +86,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         self.assertIn("/F1 10 Tf -4 Ts (3) Tj", fixture)
         for required in (
             "Reader phase: inline superscript/subscript native selection and copy order",
+            "Reader phase: equal-Y drag on raised and lowered glyphs",
             'glyphs.contains(QStringLiteral("C(sp3)-H"))',
             'glyphs.contains(QStringLiteral("CF3-H"))',
             'copied.contains(QStringLiteral("C(sp3)-H"))',
@@ -93,7 +99,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         # pristine blob AFTER the independently verified script patch ran.
         original = (
             patch.INTRO + "\n" + patch.BEFORE_LINE + "\n" +
-            patch.BEFORE_SPACE + "\n"
+            patch.BEFORE_SPACE + "\n" +
+            patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER
         ).encode("utf-8")
         digest = hashlib.sha1(
             b"blob " + str(len(original)).encode() + b"\x00" + original
@@ -106,7 +113,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             patched = patch.patch_bytes(original)
             self.assertEqual(verify_pinned_text_layout(original), original.decode("utf-8"))
             self.assertEqual(verify_pinned_text_layout(patched), patched.decode("utf-8"))
-            damaged = patched.replace(b"ratio < 1.20", b"ratio < 1.01")
+            damaged = patched.replace(b"ratio < 1.10", b"ratio < 1.01")
             with self.assertRaisesRegex(ValueError, "Unexpected script-patched|reverse to pinned upstream"):
                 verify_pinned_text_layout(damaged)
             with self.assertRaisesRegex(ValueError, "Unrecognized pinned"):

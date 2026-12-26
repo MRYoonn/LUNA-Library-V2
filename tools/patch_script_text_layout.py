@@ -32,7 +32,7 @@ static bool isLunaInlineScript(const TextCharacter& a, const TextCharacter& b)
     const TextCharacter& small = a.fontSize <= b.fontSize ? a : b;
     const TextCharacter& base = a.fontSize <= b.fontSize ? b : a;
     const qreal ratio = base.fontSize / small.fontSize;
-    if (ratio < 1.20 || ratio > 2.5)
+    if (ratio < 1.10 || ratio > 2.5)
         return false;
 
     const QRectF smallBox = small.boundingBox.boundingRect();
@@ -57,6 +57,12 @@ static bool isLunaInlineScript(const TextCharacter& a, const TextCharacter& b)
     if (gap > qMax<qreal>(1.5, base.fontSize * 0.24))
         return false;
     const qreal baselineOffset = qAbs(small.position.y() - base.position.y());
+    // Treat near-body-sized glyphs as scripts only when tightly adjacent
+    // and clearly displaced from the baseline, not as nearby line text.
+    if (ratio < 1.20 && (gap > base.fontSize * 0.10 ||
+        baselineOffset < base.fontSize * 0.20 ||
+        baselineOffset > base.fontSize * 0.58))
+        return false;
     if (baselineOffset < base.fontSize * 0.10 ||
         baselineOffset > base.fontSize * 0.72)
         return false;
@@ -110,6 +116,24 @@ AFTER_SPACE = r'''                    if (!previousCharacter.character.isSpace()
                             0.18 * qMin(previousCharacter.fontSize, currentCharacter.fontSize)) &&
                         QLineF(previousCharacter.position, currentCharacter.position).length() >
                             previousCharacter.advance * 1.2)
+'''
+
+BEFORE_HORIZONTAL_BLOCK = r'''        if (blockBoundingRect.intersects(rect))
+        {
+            bool isTopPointAboveText = false;
+'''
+AFTER_HORIZONTAL_BLOCK = r'''        // QRectF does not intersect a zero-height rectangle. A horizontal
+        // mouse drag still crosses text, but a click must remain unselected.
+        const bool horizontalDragHitsBlock = xMin < xMax && yMin == yMax &&
+            yMin >= blockBoundingRect.top() && yMin <= blockBoundingRect.bottom() &&
+            xMin < blockBoundingRect.right() && xMax > blockBoundingRect.left();
+        if (blockBoundingRect.intersects(rect) || horizontalDragHitsBlock)
+        {
+            bool isTopPointAboveText = false;
+'''
+BEFORE_HORIZONTAL_ORDER = r'''            if (itLineA == itLineB && itLineA != lines.cend())
+'''
+AFTER_HORIZONTAL_ORDER = r'''            if (horizontalDragHitsBlock || (itLineA == itLineB && itLineA != lines.cend()))
 '''
 
 TOOL_ANCHOR = "void PDFSelectTextTool::mouseReleaseEvent(QWidget* widget, QMouseEvent* event)\n"
@@ -195,6 +219,8 @@ def patch_bytes(original: bytes) -> bytes:
     source = replace_one(source, INTRO, HELPER + INTRO)
     source = replace_one(source, BEFORE_LINE, AFTER_LINE)
     source = replace_one(source, BEFORE_SPACE, AFTER_SPACE)
+    source = replace_one(source, BEFORE_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_BLOCK)
+    source = replace_one(source, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER)
     return source.encode("utf-8").replace(b"\n", line_ending)
 
 def patch_tool_bytes(original: bytes) -> bytes:

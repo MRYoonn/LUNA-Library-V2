@@ -490,6 +490,45 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                 return fail("Adjacent body run did not rejoin without crossing columns");
         }
     }
+    checkpoint("Reader phase: equal-Y drag on raised and lowered glyphs");
+    {
+        pdf::PDFTextLayout layout;
+        auto line = [&](const QString& prefix, QChar script, const QString& tail,
+                        qreal y, bool raised, qreal x) {
+            auto glyphRun = [&](const QString& text, qreal size, qreal baseline, qreal advance) {
+                for (QChar ch : text) {
+                    QPainterPath path;
+                    path.addRect(QRectF(0, -size*.23, advance*.90, size*.96));
+                    pdf::PDFGlyphOutline outline(path);
+                    pdf::PDFTextCharacterInfo glyph;
+                    glyph.character = ch; glyph.outline = &outline;
+                    glyph.fontSize = size; glyph.advance = advance;
+                    glyph.matrix.translate(x, -baseline);
+                    layout.addCharacter(glyph); x += advance;
+                }
+            };
+            glyphRun(prefix, 10, y, 6);
+            glyphRun(QString(script), 8.6, y + (raised ? -4 : 3), 3.8);
+            glyphRun(tail, 10, y, 6);
+        };
+        line(QStringLiteral("K"), QChar(u'2'), QStringLiteral(" rate"), 80, true, 40);
+        line(QStringLiteral("CF"), QChar(u'3'), QStringLiteral(" bond"), 100, false, 40);
+        line(QStringLiteral("right"), QChar(u'5'), QStringLiteral(" sidebar"), 80, true, 160);
+        layout.perform();
+        const auto copies = [&](QPointF from, QPointF to) {
+            const auto marks = layout.createTextSelection(0, from, to);
+            return layout.getTextFromSelection(marks, 0).trimmed();
+        };
+        if (copies({38,-77},{80,-77}) != QStringLiteral("K2 rate") ||
+            copies({80,-77},{38,-77}) != QStringLiteral("K2 rate") ||
+            copies({38,-97},{84,-97}) != QStringLiteral("CF3 bond") ||
+            copies({84,-97},{38,-97}) != QStringLiteral("CF3 bond") ||
+            copies({38,-75},{82,-79}) != QStringLiteral("K2 rate") ||
+            copies({38,-95},{86,-99}) != QStringLiteral("CF3 bond") ||
+            !copies({38,-77},{38,-77}).isEmpty() ||
+            !copies({38,-90},{84,-90}).isEmpty())
+            return fail("Raised/lowered scripts were lost on horizontal or slanted drag");
+    }
     checkpoint("Reader phase: inline superscript/subscript native selection and copy order");
     // Page 2 contains independently typeset raised (sp3) and lowered (CF3)
     // PDF glyph runs. Ctrl+C must not move '3' to another paragraph.

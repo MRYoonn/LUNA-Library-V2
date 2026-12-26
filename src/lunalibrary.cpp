@@ -5426,11 +5426,9 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
             QFileInfo(path).canonicalFilePath())
             return fail("Reader-copy button changed the active PDF tab");
         sourcePdf.close(); targetPdf.close(); sourceThumb.close(); targetThumb.close();
-        // Exercise Ctrl+Z from the actual common toolbar widget, including
-        // ShortcutOverride and KeyPress through QApplication's event filters.
-        // Calling the rollback method directly would not test the shortcut.
-        auto* copyControl=window.findChild<QToolButton*>(QStringLiteral("LunaRightCopyCurrentPdf"));
-        if (!copyControl) return fail("Reader copy toolbar control not found for Ctrl+Z");
+        // This standalone smoke has no shared toolbar. Exercise Ctrl+Z in the actual PDF viewport.
+        auto* copyControl = activeReader->getPdfWidget()->getDrawWidget();
+        if (!copyControl || !copyControl->isVisible()) return fail("Reader viewport not visible for Ctrl+Z");
         window.activateWindow(); copyControl->setFocus(); QCoreApplication::processEvents();
         QKeyEvent override(QEvent::ShortcutOverride,Qt::Key_Z,Qt::ControlModifier);
         QApplication::sendEvent(copyControl,&override);

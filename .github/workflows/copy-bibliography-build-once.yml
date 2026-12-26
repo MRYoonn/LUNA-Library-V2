@@ -43,4 +43,4 @@ jobs:
           test "$BRANCH" = fix/adjacent-selection-runs-20261226
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
-          echo "Native Windows full build dispatched for audited source $SOURCE_SHA; explicit native layout conversion; no release published"
+          echo "Native Windows full build dispatched for audited source $SOURCE_SHA; native layout conversion and real copy-dialog clicks; no release published"

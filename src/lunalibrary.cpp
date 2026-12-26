@@ -5400,7 +5400,7 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
         // Cancel before copying: no file or metadata must be created.
         QTimer::singleShot(0, &window, [] {
             if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
-                box->done(QMessageBox::Cancel);
+                if (auto* button = box->button(QMessageBox::Cancel)) button->click();
         });
         const QString cancelled = luna::copyCurrentReaderPdfToSelectedFolder(window, window);
         if (!cancelled.isEmpty() ||
@@ -5408,12 +5408,12 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
             return fail("Reader-copy cancellation created a PDF");
         QTimer::singleShot(0, &window, [] {
             if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
-                box->done(QMessageBox::Yes);
+                if (auto* button = box->button(QMessageBox::Yes)) button->click();
         });
         const QString copiedPath = luna::copyCurrentReaderPdfToSelectedFolder(window, window);
         const QString copiedThumbnail = SidecarStorage::thumbnail(
             copiedPath, QStringLiteral(".png"));
-        if (copiedPath != QDir(readerDestination.path()).filePath(pdf.fileName()) ||
+        if (copiedPath != QDir(QDir(readerDestination.path()).canonicalPath()).filePath(pdf.fileName()) ||
             !QFileInfo(copiedPath).isFile() || !QFileInfo(copiedThumbnail).isFile())
             return fail("Reader current-PDF copy button failed to create PDF and thumbnail");
         QFile sourcePdf(path), targetPdf(copiedPath), sourceThumb(thumbnail), targetThumb(copiedThumbnail);

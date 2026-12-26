@@ -5427,7 +5427,7 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
             return fail("Reader-copy button changed the active PDF tab");
         sourcePdf.close(); targetPdf.close(); sourceThumb.close(); targetThumb.close();
         // This standalone smoke has no shared toolbar. Exercise Ctrl+Z in the actual PDF viewport.
-        auto* copyControl = activeReader->getPdfWidget()->getDrawWidget();
+        auto* copyControl = activeReader->getPdfWidget()->getDrawWidget()->getWidget();
         if (!copyControl || !copyControl->isVisible()) return fail("Reader viewport not visible for Ctrl+Z");
         window.activateWindow(); copyControl->setFocus(); QCoreApplication::processEvents();
         QKeyEvent override(QEvent::ShortcutOverride,Qt::Key_Z,Qt::ControlModifier);

@@ -94,7 +94,7 @@ class ReaderCopyUndoContract(unittest.TestCase):
         self.assertIn('sourceThumb.readAll() != targetThumb.readAll()', smoke)
         self.assertIn('QKeyEvent override(QEvent::ShortcutOverride,Qt::Key_Z,Qt::ControlModifier)', smoke)
         self.assertIn('QKeyEvent ctrlZ(QEvent::KeyPress,Qt::Key_Z,Qt::ControlModifier)', smoke)
-        self.assertIn('activeReader->getPdfWidget()->getDrawWidget()', smoke)
+        self.assertIn('activeReader->getPdfWidget()->getDrawWidget()->getWidget()', smoke)
         self.assertIn('QApplication::sendEvent(copyControl,&ctrlZ)', smoke)
         self.assertIn('library->undoLastReaderPdfCopy()', smoke)
         self.assertIn('QFileInfo(copiedPath).exists()', smoke)

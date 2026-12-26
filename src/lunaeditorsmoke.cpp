@@ -622,6 +622,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
     const QString firstPageLine = QStringLiteral("LUNA synthetic smoke test");
     const QString secondPageLine = QStringLiteral("Second synthetic page");
     const QString crossPageText = firstPageLine + QStringLiteral("\n\n") + secondPageLine;
+    QStringList fixtureLines[2];
     auto glyphCenter = [&](pdf::PDFInteger pageIndex, const QString& expected, bool atEnd) {
         const pdf::PDFTextLayout layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(pageIndex);
         for (const auto& block : layout.getTextBlocks()) {
@@ -629,6 +630,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                 const auto& characters = line.getCharacters();
                 QString text;
                 for (const auto& character : characters) text += character.character;
+                fixtureLines[static_cast<size_t>(pageIndex)] << QStringLiteral("[%1]").arg(text.left(50));
                 if (text != expected) continue;
                 const auto& endpoint = atEnd ? characters.back() : characters.front();
                 return endpoint.boundingBox.boundingRect().center();
@@ -638,7 +640,16 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
     };
     const QPointF firstGlyph = glyphCenter(0, firstPageLine, false);
     const QPointF lastGlyph = glyphCenter(1, secondPageLine, true);
-    if (firstGlyph.isNull() || lastGlyph.isNull()) return fail("Cross-page fixture glyphs missing");
+    if (firstGlyph.isNull() || lastGlyph.isNull()) {
+        // This native smoke opens only its generated public two-page PDF.
+        // Expose bounded observed glyph runs without changing any assertion.
+        error = QStringLiteral("Cross-page fixture glyphs missing (first %1: %2; second %3: %4)")
+            .arg(firstGlyph.isNull() ? QStringLiteral("missing") : QStringLiteral("found"),
+                 fixtureLines[0].join(QStringLiteral("|")).left(85),
+                 lastGlyph.isNull() ? QStringLiteral("missing") : QStringLiteral("found"),
+                 fixtureLines[1].join(QStringLiteral("|")).left(85));
+        return false;
+    }
     auto crossPageCopy = [&](QPoint start, QPoint end) {
         QApplication::clipboard()->clear();
         widget->setFocus();

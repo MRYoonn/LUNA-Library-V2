@@ -1,4 +1,4 @@
-name: LUNA DOI-less bibliography copy verification
+name: LUNA DOI-less bibliography copy verification and portable build
 on:
   push:
     branches: [fix/doi-less-bibliography-copy-20261226]

@@ -509,9 +509,13 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         }
         return QPointF();
     };
-    const QPointF firstGlyph = glyphCenter(0, firstPageLine, false);
-    const QPointF lastGlyph = glyphCenter(1, secondPageLine, true);
-    if (firstGlyph.isNull() || lastGlyph.isNull()) return fail("Cross-page fixture glyphs missing");
+    QPointF firstGlyph, lastGlyph;
+    if (!waitFor([&] {
+        firstGlyph = glyphCenter(0, firstPageLine, false);
+        lastGlyph = glyphCenter(1, secondPageLine, true);
+        return !firstGlyph.isNull() && !lastGlyph.isNull();
+    })) return fail(firstGlyph.isNull() ? "Cross-page first-page fixture glyphs missing"
+                                      : "Cross-page second-page fixture glyphs missing");
     auto crossPageCopy = [&](QPoint start, QPoint end) {
         QApplication::clipboard()->clear();
         widget->setFocus();

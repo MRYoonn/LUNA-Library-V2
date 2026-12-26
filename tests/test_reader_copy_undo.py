@@ -87,8 +87,8 @@ class ReaderCopyUndoContract(unittest.TestCase):
         start = LIBRARY.index('checkpoint("reader-copy");')
         end = LIBRARY.index('checkpoint("ui-done");', start)
         smoke = LIBRARY[start:end]
-        self.assertIn('box->done(QMessageBox::Cancel)', smoke)
-        self.assertIn('box->done(QMessageBox::Yes)', smoke)
+        self.assertIn('box->button(QMessageBox::Cancel)) button->click()', smoke)
+        self.assertIn('box->button(QMessageBox::Yes)) button->click()', smoke)
         self.assertIn('cancelled.isEmpty()', smoke)
         self.assertIn('sourcePdf.readAll() != targetPdf.readAll()', smoke)
         self.assertIn('sourceThumb.readAll() != targetThumb.readAll()', smoke)

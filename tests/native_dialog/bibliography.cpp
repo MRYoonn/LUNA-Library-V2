@@ -219,6 +219,33 @@ int main(int argc, char** argv) {
     QVariantMap complete = structured;
     complete["citation"] = pasted;
     if (luna::Bibliography::citation(complete) != pasted) return 4;
+    if (luna::Bibliography::clipboardCitation(complete) != pasted) return 301;
+    if (!luna::Bibliography::clipboardCitation({}).isEmpty()) return 302;
+    if (luna::Bibliography::clipboardCitation(structured) != formatted) return 303;
+
+    QVariantMap noDoi = structured;
+    const QString verifiedName = QStringLiteral("João Álvarez");
+    noDoi["authors"] = verifiedName;
+    noDoi["authorsSource"] = QStringLiteral("first_page_verified");
+    if (luna::Bibliography::clipboardCitation(noDoi) !=
+        verifiedName + QStringLiteral(", ") + formatted) return 304;
+    if (luna::Bibliography::citation(noDoi) != formatted) return 305;
+    if (!store.save(QStringLiteral("doi-less-clipboard"), noDoi, false) ||
+        luna::Bibliography::clipboardCitation(store.record(QStringLiteral("doi-less-clipboard"))) !=
+        verifiedName + QStringLiteral(", ") + formatted) return 310;
+
+    noDoi["authorsSource"] = QStringLiteral("manual");
+    if (luna::Bibliography::clipboardCitation(noDoi) !=
+        verifiedName + QStringLiteral(", ") + formatted) return 306;
+    noDoi["authors"] = QStringLiteral("van der Waals, João");
+    if (luna::Bibliography::clipboardCitation(noDoi) != formatted) return 307;
+    noDoi["senior_author_override"] = noDoi.value("authors");
+    if (luna::Bibliography::clipboardCitation(noDoi) !=
+        QStringLiteral("van der Waals, João, ") + formatted) return 308;
+    noDoi["doi"] = QStringLiteral("10.1234/example");
+    if (luna::Bibliography::clipboardCitation(noDoi) !=
+        luna::Bibliography::citation(noDoi)) return 309;
+
 
     if (!store.save("before", complete)) return 5;
     store.ingest("before", QStringLiteral("Wrong Title"), QStringLiteral("Wrong Author"));

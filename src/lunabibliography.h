@@ -41,6 +41,31 @@ public:
         return result;
     }
 
+    // The card already adds its own author prefix for DOI-less entries.
+    // Only the clipboard needs to add the saved author to this fallback.
+    static QString clipboardCitation(const QVariantMap& entry) {
+        const QString publication = citation(entry);
+        if (publication.isEmpty() ||
+            !entry.value("citation").toString().simplified().isEmpty() ||
+            !entry.value("doi").toString().isEmpty())
+            return publication;
+
+        QString author = entry.value("senior_author_override").toString().simplified();
+        if (author.isEmpty()) {
+            const QString source = entry.value("authorsSource").toString();
+            const QString saved = entry.value("authors").toString().simplified();
+            // First-page verification stores a single final author. For
+            // manual text, do not guess whether commas separate authors
+            // or belong to a name (e.g. a suffix or "Surname, Given").
+            static const QRegularExpression listSeparator(QStringLiteral(
+                R"([,;|&]|\s+and\s+)"), QRegularExpression::CaseInsensitiveOption);
+            if (source == QStringLiteral("first_page_verified") ||
+                (source == QStringLiteral("manual") && !listSeparator.match(saved).hasMatch()))
+                author = saved;
+        }
+        return author.isEmpty() ? publication : author + QStringLiteral(", ") + publication;
+    }
+
     // Conservative citation extraction from the printed first page only.
     // Only known journal patterns are accepted; unknown text is left untouched.
     // No DOI parsing or online queries are performed.

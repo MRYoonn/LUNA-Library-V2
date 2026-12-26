@@ -2556,7 +2556,7 @@ private:
     // Copy the full stored citation, never the visually elided card label.
     // Read at invocation so an edited/refreshed record is immediately reflected.
     void copyBibliography(const QString& path) {
-        const QString citation = luna::Bibliography::citation(
+        const QString citation = luna::Bibliography::clipboardCitation(
             bibliography_.record(DocumentClaim::identity(path))).simplified();
         if (citation.isEmpty()) {
             QToolTip::showText(QCursor::pos(),
@@ -3468,7 +3468,7 @@ private:
             const QVariantMap fileRecord=bibliography_.record(DocumentClaim::identity(path));
             auto* copyCitation = menu.addAction(QStringLiteral("서지정보 복사 (Ctrl+Shift+C)"));
             copyCitation->setObjectName(QStringLiteral("LunaCopyBibliography"));
-            copyCitation->setEnabled(!luna::Bibliography::citation(fileRecord).simplified().isEmpty());
+            copyCitation->setEnabled(!luna::Bibliography::clipboardCitation(fileRecord).simplified().isEmpty());
             const bool linkedSI=fileRecord.value("manualSI").toBool();
             renameFromTitle->setEnabled(linkedSI ||
                 (!fileRecord.value("title").toString().simplified().isEmpty() &&
@@ -4841,6 +4841,15 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
     if (item->text() != QStringLiteral("Synthetic Citation Card") ||
         luna::Bibliography::citation(item->data(Qt::UserRole + 5).toMap()) != QStringLiteral("Test Journal 2026, 42, 12-20"))
         return fail("Citation did not populate the actual library card");
+    // Invoke the actual library shortcut action and check the OS clipboard.
+    list->setCurrentItem(item);
+    auto* copyReference = list->findChild<QAction*>(QStringLiteral("LunaCopyBibliographyShortcut"));
+    if (!copyReference || copyReference->shortcut() != QKeySequence(QStringLiteral("Ctrl+Shift+C")))
+        return fail("Bibliography copy shortcut missing");
+    QGuiApplication::clipboard()->clear();
+    copyReference->trigger();
+    if (QGuiApplication::clipboard()->text() != QStringLiteral("Synthetic A, Test Journal 2026, 42, 12-20"))
+        return fail("DOI-less bibliography copy lost the saved author");
     search->setText(QStringLiteral("Test Journal"));
     if (item->isHidden()) return fail("Citation journal was not searchable");
     search->clear();
@@ -4866,6 +4875,9 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
             QStringLiteral("Synthetic A, Test Journal 2026, 42, 12-20.") ||
         item->data(Qt::UserRole + 5).toMap().value("citation") != manuallyEdited.value("citation"))
         return fail("Native bibliography editor did not persist the pasted reference");
+    copyReference->trigger();
+    if (QGuiApplication::clipboard()->text() != QStringLiteral("Synthetic A, Test Journal 2026, 42, 12-20."))
+        return fail("Bibliography copy did not preserve the explicit full citation");
     search->setText(QStringLiteral("Synthetic A, Test Journal"));
     if (item->isHidden()) return fail("Pasted bibliography was not searchable");
     search->clear();

@@ -657,7 +657,45 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                  fixtureLines[1].join(QStringLiteral("|")).left(85));
         return false;
     }
-    auto crossPageCopy = [&](QPoint start, QPoint end) {
+    // Compare the text range at the precise PDF endpoint with the same
+    // range after the widget's integer-device-point hit test. This runs
+    // only on the native smoke's generated public PDF.
+    auto describeTerminal = [&](QPointF target) {
+        const pdf::PDFTextLayout layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
+        const auto& blocks = layout.getTextBlocks();
+        pdf::PDFCharacterPointer hit;
+        qreal distance = 1e12, alternate = 1e12;
+        QChar glyph, neighbor;
+        for (size_t bi = 0; bi < blocks.size(); ++bi) {
+            const auto& lines = blocks[bi].getLines();
+            for (size_t li = 0; li < lines.size(); ++li) {
+                const auto& chars = lines[li].getCharacters();
+                for (size_t ci = 0; ci < chars.size(); ++ci) {
+                    const QPointF delta = chars[ci].boundingBox.boundingRect().center() - target;
+                    const qreal d = QPointF::dotProduct(delta, delta);
+                    if (d < distance) {
+                        alternate = distance; neighbor = glyph;
+                        distance = d; glyph = chars[ci].character;
+                        hit = {1, bi, li, ci};
+                    } else if (d < alternate) {
+                        alternate = d; neighbor = chars[ci].character;
+                    }
+                }
+            }
+        }
+        pdf::PDFTextSelection range;
+        if (hit.isValid()) {
+            const pdf::PDFCharacterPointer begin{1, 0, 0, 0};
+            range.addItems({pdf::PDFTextSelectionItem(begin, hit)}, Qt::yellow);
+            range.build();
+        }
+        return QStringLiteral("%1:%2/%3/%4 d2=%5 next=%6:%7 text=[%8]")
+            .arg(glyph).arg(qulonglong(hit.blockIndex)).arg(qulonglong(hit.lineIndex))
+            .arg(qulonglong(hit.characterIndex)).arg(distance, 0, 'f', 2)
+            .arg(neighbor).arg(alternate, 0, 'f', 2)
+            .arg(layout.getTextFromSelection(range, 1).left(45));
+    };
+    auto crossPageCopy = [&](QPoint start, QPoint end, bool reverse) {
         QApplication::clipboard()->clear();
         widget->setFocus();
         mouse(widget, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
@@ -666,8 +704,15 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         key(widget, Qt::Key_C, Qt::ControlModifier);
         const QString copied = QApplication::clipboard()->text().trimmed();
         if (copied == crossPageText) return true;
-        error = QStringLiteral("Cross-page clipboard mismatch: [%1]")
-            .arg(QString(copied).replace(QLatin1Char('\n'), QStringLiteral("<LF>")).left(160));
+        QPointF hitPoint;
+        const auto terminalPage = proxy->getPageUnderPoint(reverse ? start : end, &hitPoint);
+        const auto selected = controller->getToolManager()->getSelectTextTool()->getSelectedText({1});
+        error = QStringLiteral("Cross-page %1 clipboard=[%2] selected p2=[%3] page=%4 drift=%5 exact %6 mapped %7")
+            .arg(reverse ? QStringLiteral("reverse") : QStringLiteral("forward"),
+                 QString(copied).replace(QLatin1Char('\n'), QStringLiteral("<LF>")).left(105),
+                 selected.left(36))
+            .arg(terminalPage).arg(QLineF(lastGlyph, hitPoint).length(), 0, 'f', 2)
+            .arg(describeTerminal(lastGlyph), describeTerminal(hitPoint));
         return false;
     };
     for (const auto mode : {pdf::PageLayout::OneColumn, pdf::PageLayout::TwoPagesLeft}) {
@@ -684,7 +729,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             to = second->pageToDeviceMatrix.map(lastGlyph).toPoint();
             return widget->rect().contains(from) && widget->rect().contains(to);
         })) return fail("Cross-page fixture endpoints are outside the reader");
-        if (!crossPageCopy(from, to) || !crossPageCopy(to, from)) {
+        if (!crossPageCopy(from, to, false) || !crossPageCopy(to, from, true)) {
             error.prepend(mode == pdf::PageLayout::OneColumn ? QStringLiteral("Continuous: ")
                                                             : QStringLiteral("Two-page: "));
             return false;

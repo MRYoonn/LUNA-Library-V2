@@ -927,7 +927,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Goldset identified a wrong automatic DOI/title/last-author; inspect predictions before release' }
 
       - name: Native annotated text selection and clipboard round trip
-        if: github.ref_name == 'fix/adjacent-selection-runs-20261226'
+        if: github.ref_name == 'fix/adjacent-selection-runs-20261226' || github.ref_name == 'fix/quiet-highlight-hover-v312'
         shell: pwsh
         run: |
           python -B tools/smoke_windows.py LUNA-Windows-Portable --screenshots-directory "$env:RUNNER_TEMP/luna-ui/selection"

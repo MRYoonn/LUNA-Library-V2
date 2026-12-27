@@ -891,6 +891,37 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         if (ann) initialGreenBounds = ann->getHiglightArea().getPath().boundingRect().normalized();
     }
     if (!initialGreenBounds.isValid()) return fail("Initial native highlight had no saved geometry");
+    // A passive highlight stays hittable for editing/deleting, but must not
+    // open an Info tooltip or invalidate its cached appearance on mouse move.
+    checkpoint("Reader phase: quiet native highlight hover");
+    {
+        auto* manager = pdfWidget->getAnnotationManager();
+        const auto hoverView = proxy->getSnapshot();
+        const auto* hoverPage = hoverView.getPageSnapshot(0);
+        if (!hoverPage) return fail("Highlight page missing for hover test");
+        const QPoint onHighlight = hoverPage->pageToDeviceMatrix.map(initialGreenBounds.center()).toPoint();
+        const QPoint offHighlight = hoverPage->pageToDeviceMatrix.map(QPointF(30,30)).toPoint();
+        for (int i = 0; i < 240; ++i) {
+            const bool on = (i % 2 == 0);
+            const QPoint point = on ? onHighlight : offHighlight;
+            QMouseEvent move(QEvent::MouseMove, QPointF(point), QPointF(widget->mapToGlobal(point)),
+                Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            int repaintRequests = 0;
+            const auto repaint = QObject::connect(proxy, &pdf::PDFDrawWidgetProxy::repaintNeeded,
+                widget, [&] { ++repaintRequests; });
+            manager->mouseMoveEvent(widget, &move);
+            QObject::disconnect(repaint);
+            if (repaintRequests != 0) return fail("Passive highlight hover requested a PDF repaint");
+            if (!manager->getTooltip().isEmpty()) return fail("Highlight opened hover Info");
+            const auto& pageAnnotations = manager->getPageAnnotations(0).annotations;
+            const auto hit = std::find_if(pageAnnotations.begin(), pageAnnotations.end(), [](const auto& item) {
+                return item.annotation->getType() == pdf::AnnotationType::Highlight;
+            });
+            if (hit == pageAnnotations.end() || hit->isHovered != on ||
+                hit->appearance != pdf::PDFAppeareanceStreams::Appearance::Normal)
+                return fail("Highlight hover changed appearance or lost edit targeting");
+        }
+    }
     auto originalGreenRestored = [&]() {
         if (annotations(pdf::AnnotationType::Highlight) != 1) return false;
         for (const auto& item : pdfWidget->getAnnotationManager()->getPageAnnotations(0).annotations) {

@@ -1295,6 +1295,49 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             const bool pageMoved = integrationWait([&] { const auto pages = b->getProgramController()->getPdfWidget()->getDrawWidget()->getCurrentPages(); return std::find(pages.begin(), pages.end(), 1) != pages.end(); });
             result["commonPageInputDiagnostics"] = QJsonObject{{"text", pageInput->text()}, {"value", pageInput->value()}, {"minimum", pageInput->minimum()}, {"maximum", pageInput->maximum()}, {"suffix", pageInput->suffix()}, {"focused", pageInput->hasFocus()}, {"nativeValue", b->findChild<QSpinBox*>(QStringLiteral("pageNumberSpinBox"))->value()}};
             integrationRequire(pageMoved, "Common page input did not use the native Editor");
+            if (qEnvironmentVariableIsSet("LUNA_BOOKMARK_FIXTURE")) {
+                auto* menu = host.findChild<QMenu*>(QStringLiteral("LunaReaderBookmarksMenu"));
+                auto* button = host.findChild<QToolButton*>(QStringLiteral("LunaReaderBookmarks"));
+                integrationRequire(menu && button && button->isEnabled() && !button->icon().isNull(),
+                    "Bookmarks tool button missing");
+                auto refresh = [&] { integrationRequire(QMetaObject::invokeMethod(menu,"aboutToShow"),
+                    "Could not refresh the real bookmark menu"); };
+                auto find = [&](const char* name) { return menu->findChild<QAction*>(QString::fromLatin1(name),Qt::FindDirectChildrenOnly); };
+                auto click = [&](const char* name) {
+                    auto* entry = find(name);
+                    integrationRequire(entry && entry->isEnabled(),"Bookmark action missing");
+                    entry->trigger();
+                };
+                auto onPage = [&](int page) {
+                    return integrationWait([&] {
+                        const auto pages=b->getProgramController()->getPdfWidget()->getDrawWidget()->getCurrentPages();
+                        return !pages.empty() && pages.front()==page;
+                    });
+                };
+                pb->goToPage(1);
+                integrationRequire(onPage(1),"Could not open bookmark fixture page two");
+                refresh(); click("LunaBookmarkToggle"); refresh();
+                integrationRequire(find("LunaBookmarkPage2") != nullptr,"Page two bookmark not saved");
+                const int bIndex=tabs->currentIndex();
+                tabs->setCurrentWidget(a);
+                integrationRequire(integrationWait([&] { return host.current()==a; }),"Could not switch bookmark fixture tabs");
+                refresh();
+                integrationRequire(find("LunaBookmarkPage2")==nullptr,"Bookmark leaked into another PDF");
+                tabs->setCurrentIndex(bIndex);
+                integrationRequire(integrationWait([&] { return host.current()==b; }),"Could not return to bookmarked PDF");
+                pb->goToPage(0);
+                integrationRequire(onPage(0),"Could not move away from bookmark");
+                refresh(); click("LunaBookmarkToggle"); refresh();
+                integrationRequire(find("LunaBookmarkPage1") && find("LunaBookmarkPage2"),"Multiple bookmarks not retained");
+                click("LunaBookmarkPage2");
+                integrationRequire(onPage(1),"Bookmark jump did not reach page two");
+                refresh(); click("LunaBookmarkToggle"); refresh();
+                integrationRequire(!find("LunaBookmarkPage2") && find("LunaBookmarkPage1"),"Bookmark removal changed another page");
+                click("LunaBookmarkPage1"); integrationRequire(onPage(0),"Bookmark jump did not reach page one");
+                refresh(); click("LunaBookmarkToggle"); pb->goToPage(1);
+                integrationRequire(onPage(1),"Could not restore fixture view after bookmark test");
+                result["nativeBookmarksAcrossTabs"]=true;
+            }
             auto* pageEdit = pageInput->findChild<QLineEdit*>();
             if (pageEdit) result["commonPageEditorGeometry"] = QJsonObject{{"visible", pageEdit->isVisible()}, {"x", pageEdit->x()}, {"y", pageEdit->y()}, {"width", pageEdit->width()}, {"height", pageEdit->height()}, {"text", pageEdit->text()}};
             integrationRequire(pageEdit && pageEdit->isVisible() && pageEdit->width() > 20 && pageEdit->height() > 10, "Common page text editor has no visible layout");

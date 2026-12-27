@@ -15,6 +15,8 @@
 
 #include <QAction>
 #include <QFile>
+#include <QFileInfo>
+#include <QCryptographicHash>
 #include <QSvgRenderer>
 #include <QComboBox>
 #include <QSignalBlocker>
@@ -1433,7 +1435,17 @@ public:
         printButton_=new QToolButton(rightGroup_);
         printButton_->setObjectName(QStringLiteral("LunaRightPrint"));
         printButton_->setToolTip(QStringLiteral("인쇄 (Ctrl+P)"));
-        for (auto* button : {copyButton_,searchButton_,printButton_}) {
+        bookmarkButton_=new QToolButton(rightGroup_);
+        bookmarkButton_->setObjectName(QStringLiteral("LunaReaderBookmarks"));
+        bookmarkButton_->setIcon(QIcon(QStringLiteral(":/resources/bookmark.svg")));
+        bookmarkButton_->setToolTip(QStringLiteral("내 책갈피: 현재 페이지 저장 및 이동"));
+        bookmarkButton_->setAccessibleName(QStringLiteral("내 책갈피"));
+        bookmarkMenu_=new QMenu(bookmarkButton_);
+        bookmarkMenu_->setObjectName(QStringLiteral("LunaReaderBookmarksMenu"));
+        bookmarkButton_->setMenu(bookmarkMenu_);
+        bookmarkButton_->setPopupMode(QToolButton::InstantPopup);
+        connect(bookmarkMenu_, &QMenu::aboutToShow, this, [this] { populateBookmarks(); });
+        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_}) {
             button->setAutoRaise(true);
             button->setFixedSize(32,33);
             rightLayout->addWidget(button);
@@ -1555,6 +1567,64 @@ public:
         for (auto* action : bar_->actions()) bar_->removeAction(action);
     }
 private:
+    QString bookmarkKey() const {
+        if (!editor_ || !editor_->getProgramController()->getDocument()) return {};
+        const QFileInfo info(editor_->getProgramController()->getOriginalFileName());
+        QString path = info.canonicalFilePath();
+        if (path.isEmpty()) return {};
+#ifdef Q_OS_WIN
+        path = path.toCaseFolded();
+#endif
+        return QStringLiteral("reader/pageBookmarks/") +
+            QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+    }
+    void populateBookmarks() {
+        bookmarkMenu_->clear();
+        const QString key = bookmarkKey();
+        if (key.isEmpty()) return;
+        auto* controller = editor_->getProgramController();
+        const auto pageCount = controller->getDocument()->getCatalog()->getPageCount();
+        auto* draw = controller->getPdfWidget()->getDrawWidget();
+        const auto visible = draw->getCurrentPages();
+        const int current = visible.empty() ? -1 : int(visible.front()) + 1;
+        QList<int> pages;
+        for (const QString& value : QSettings().value(key).toStringList()) {
+            bool ok = false;
+            const int number = value.toInt(&ok);
+            if (ok && number > 0 && number <= pageCount && !pages.contains(number))
+                pages.append(number);
+        }
+        std::sort(pages.begin(), pages.end());
+        const bool saved = pages.contains(current);
+        auto* toggle = bookmarkMenu_->addAction(saved ? QStringLiteral("현재 페이지 책갈피 삭제") :
+                                                        QStringLiteral("현재 페이지 책갈피 추가"));
+        toggle->setObjectName(QStringLiteral("LunaBookmarkToggle"));
+        toggle->setEnabled(current > 0 && current <= pageCount);
+        connect(toggle, &QAction::triggered, this, [this, key, current, pages]() mutable {
+            if (bookmarkKey() != key) return;
+            if (pages.contains(current)) pages.removeAll(current); else pages.append(current);
+            QSettings settings;
+            if (pages.isEmpty()) settings.remove(key);
+            else {
+                QStringList values;
+                for (int page : pages) values.append(QString::number(page));
+                settings.setValue(key,values);
+            }
+            settings.sync();
+            if (settings.status() != QSettings::NoError)
+                QMessageBox::warning(&shell_,QStringLiteral("내 책갈피"),QStringLiteral("책갈피를 저장하지 못했습니다."));
+        });
+        bookmarkMenu_->addSeparator();
+        if (pages.isEmpty()) bookmarkMenu_->addAction(QStringLiteral("저장한 책갈피 없음"))->setEnabled(false);
+        for (int page : pages) {
+            auto* jump = bookmarkMenu_->addAction(QStringLiteral("%1쪽").arg(page));
+            jump->setObjectName(QStringLiteral("LunaBookmarkPage%1").arg(page));
+            connect(jump, &QAction::triggered, this, [this, key, page] {
+                if (bookmarkKey() == key)
+                    editor_->getProgramController()->getPdfWidget()->getDrawWidgetProxy()->goToPage(page - 1);
+            });
+        }
+    }
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == editor_.data() && event->type() == QEvent::EnabledChange) bar_->setEnabled(editor_->isEnabled());
         return QObject::eventFilter(watched, event);
@@ -1563,6 +1633,7 @@ private:
         if (!editor_ || !editor_->getProgramController()) return;
         bar_->setEnabled(editor_->isEnabled());
         copyButton_->setEnabled(bool(editor_->getProgramController()->getDocument()));
+        bookmarkButton_->setEnabled(copyButton_->isEnabled());
         auto* nativePage = editor_->findChild<QSpinBox*>(QStringLiteral("pageNumberSpinBox"));
         auto* nativeCount = editor_->findChild<QLabel*>(QStringLiteral("pageNumberLabel"));
         auto* nativeZoom = editor_->findChild<QDoubleSpinBox*>(QStringLiteral("pageZoomSpinBox"));
@@ -1611,6 +1682,8 @@ private:
     QWidget* rightGroup_ = nullptr;
     QWidgetAction* rightGroupAction_ = nullptr;
     QToolButton *copyButton_ = nullptr, *searchButton_ = nullptr, *printButton_ = nullptr;
+    QToolButton* bookmarkButton_ = nullptr;
+    QMenu* bookmarkMenu_ = nullptr;
     QLabel* saveStatus_ = nullptr;
     QWidgetAction* saveStatusAction_ = nullptr;
     QTimer poll_;

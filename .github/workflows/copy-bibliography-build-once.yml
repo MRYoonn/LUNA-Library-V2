@@ -44,3 +44,4 @@ jobs:
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
           echo "Full Windows build dispatched for exact audited source $SOURCE_SHA (PDF selection, highlight, and page bookmark regression; no release published)"
+# Keep the existing trailing copy, find and print controls in their original order.

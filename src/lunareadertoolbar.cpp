@@ -1445,7 +1445,10 @@ public:
         bookmarkButton_->setMenu(bookmarkMenu_);
         bookmarkButton_->setPopupMode(QToolButton::InstantPopup);
         connect(bookmarkMenu_, &QMenu::aboutToShow, this, [this] { populateBookmarks(); });
-        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_}) {
+        bookmarkButton_->setAutoRaise(true);
+        bookmarkButton_->setFixedSize(32,33);
+        rightLayout->addWidget(bookmarkButton_);
+        for (auto* button : {copyButton_,searchButton_,printButton_}) {
             button->setAutoRaise(true);
             button->setFixedSize(32,33);
             rightLayout->addWidget(button);

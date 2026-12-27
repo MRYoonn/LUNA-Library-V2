@@ -695,9 +695,23 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             .arg(neighbor).arg(alternate, 0, 'f', 2)
             .arg(layout.getTextFromSelection(range, 1).left(45));
     };
-    auto crossPageCopy = [&](QPoint start, QPoint end, bool reverse) {
+    auto crossPageCopy = [&](bool reverse) {
         QApplication::clipboard()->clear();
         widget->setFocus();
+        // Focus activation and the previous real copy may settle the layout.
+        // Resolve current viewport points separately for each drag direction.
+        QPoint from, to;
+        if (!waitFor([&] {
+            const auto snapshot = proxy->getSnapshot();
+            const auto* first = snapshot.getPageSnapshot(0);
+            const auto* second = snapshot.getPageSnapshot(1);
+            if (!first || !second) return false;
+            from = first->pageToDeviceMatrix.map(firstGlyph).toPoint();
+            to = second->pageToDeviceMatrix.map(lastGlyph).toPoint();
+            return widget->rect().contains(from) && widget->rect().contains(to);
+        })) return fail("Cross-page fixture endpoints are outside the reader");
+        const QPoint start = reverse ? to : from;
+        const QPoint end = reverse ? from : to;
         mouse(widget, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
         mouse(widget, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
         mouse(widget, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
@@ -719,17 +733,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         proxy->setPageLayout(mode);
         proxy->zoom(0.70);
         proxy->goToPage(0);
-        QPoint from, to;
-        if (!waitFor([&] {
-            const auto snapshot = proxy->getSnapshot();
-            const auto* first = snapshot.getPageSnapshot(0);
-            const auto* second = snapshot.getPageSnapshot(1);
-            if (!first || !second) return false;
-            from = first->pageToDeviceMatrix.map(firstGlyph).toPoint();
-            to = second->pageToDeviceMatrix.map(lastGlyph).toPoint();
-            return widget->rect().contains(from) && widget->rect().contains(to);
-        })) return fail("Cross-page fixture endpoints are outside the reader");
-        if (!crossPageCopy(from, to, false) || !crossPageCopy(to, from, true)) {
+        if (!crossPageCopy(false) || !crossPageCopy(true)) {
             error.prepend(mode == pdf::PageLayout::OneColumn ? QStringLiteral("Continuous: ")
                                                             : QStringLiteral("Two-page: "));
             return false;

@@ -44,3 +44,4 @@ jobs:
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
           echo "Native Windows full build dispatched for audited source $SOURCE_SHA; native layout conversion and native viewport Ctrl+Z fixture; native QWidget input verified; raised/lowered regressions and terminal PDF point and native hit evidence; clipboard assertions unchanged; no release published"
+# Verify each cross-page selection direction against the current viewport.

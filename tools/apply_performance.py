@@ -267,14 +267,15 @@ void PDFDrawWidget::resizeEvent'''),
         if (start.blockIndex >= blocks.size() || start.pageIndex != end.pageIndex ||
             start.blockIndex != end.blockIndex) continue;
         const PDFTextBlock& block = blocks[start.blockIndex];
-        const QPainterPath path =
+        QPainterPath path =
             block.getCharacterRangeBoundingPath(start, end, matrix, HEIGHT_INCREASE_FACTOR);
-        // Always draw the pinned PDF4QT character-shaped selection path.
-        // Replacing glyph paths with broad rectangles was the visual
-        // regression: it made unrelated page furniture look selected.
+        // Adjacent line boxes can overlap with raised/lowered glyphs.
+        // The default odd-even fill cuts transparent holes in the overlap.
+        // Keep native geometry, but paint its union without segment outlines.
+        path.setFillRule(Qt::WindingFill);
         QColor brush = item.color;
         brush.setAlphaF(SELECTION_ALPHA);
-        painter->setPen(convertor.convert(QPen(item.color.darker())));
+        painter->setPen(Qt::NoPen);
         painter->setBrush(convertor.convert(QBrush(brush, Qt::SolidPattern)));
         painter->drawPath(path);
         // Only the tiny gaps between horizontal runs may be bridged.
@@ -295,6 +296,10 @@ void PDFDrawWidget::resizeEvent'''),
     });
     QList<LunaSelectionBand> bands;
     QList<LunaSelectionBand> gapBridges;
+    // Express the cap in PDF points so zoom does not turn a narrow column
+    // gutter into a bridge. Drawn word spaces in a single native line are
+    // already covered by getCharacterRangeBoundingPath.
+    const qreal gapLimit = 4.0 * qAbs(matrix.m11());
     for (const auto& fragment : fragments)
     {
         bool joined = false;
@@ -308,7 +313,7 @@ void PDFDrawWidget::resizeEvent'''),
             if (previous.color == fragment.color &&
                 qAbs(previous.rect.center().y() - fragment.rect.center().y()) <= h * 0.28 &&
                 qAbs(previous.rect.height() - fragment.rect.height()) <= h * 0.4 &&
-                gap <= qMin(48.0, 2.1 * h))
+                gap <= qMin(gapLimit, 0.55 * h))
             {
                 // Fill the missing inter-word strip ONLY. Do not repaint
                 // the entire union rectangle over glyphs, whitespace,

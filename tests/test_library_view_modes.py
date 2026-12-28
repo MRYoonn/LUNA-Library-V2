@@ -84,7 +84,10 @@ class LibraryModes(unittest.TestCase):
         self.assertLess(self.cpp.index("titleRow->addWidget(listMode);"),
                         self.cpp.index("titleRow->addWidget(cardMode);"))
         self.assertLess(self.cpp.index("titleRow->addWidget(cardMode);"),
-                        self.cpp.index("titleRow->addWidget(addFile);"))
+                        self.cpp.index("titleRow->addWidget(addFile, 0, Qt::AlignVCenter);"))
+        self.assertIn("LunaSaveOpenPdfToFolder", self.cpp)
+        self.assertIn("copyOpenReaderToSelectedFolder(*viewer_)", self.cpp)
+        self.assertNotIn("void importPdfs()", self.cpp)
         self.assertIn("paperViewGroup->setExclusive(true);", self.cpp)
         self.assertIn("listMode->setChecked(compactPaperMode_)", self.cpp)
         self.assertIn("cardMode->setChecked(!compactPaperMode_)", self.cpp)

@@ -27,7 +27,8 @@ class CitationContractTests(unittest.TestCase):
         self.assertNotIn('value.remove("doi")', self.model)
         self.assertIn('entry.value("titleSource").toString()==QStringLiteral("manual")', self.model)
         self.assertIn('QThread::create', self.ui)
-        self.assertIn('enqueueImportedMetadata(path)', self.ui)
+        self.assertIn('enqueueImportedMetadata(path, restore)', self.ui)
+        self.assertIn('enqueueImportedMetadata(result.documentPath)', self.ui)
         self.assertIn('beginMetadataLookup(identity, doi, restore)', self.ui)
 
     def test_full_citation_can_be_pasted_into_native_editor(self):

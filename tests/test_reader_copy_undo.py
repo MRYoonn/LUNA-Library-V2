@@ -54,8 +54,8 @@ class ReaderCopyUndoContract(unittest.TestCase):
         self.assertNotIn("recycle.trash(source", method)
 
     def test_native_editor_undo_and_text_fields_are_not_stolen(self):
-        start = LIBRARY.index('bool eventFilter(QObject* observed, QEvent* event) override {', LIBRARY.index("void importPdfs()"))
-        section = LIBRARY[start:start+1550]
+        start = LIBRARY.rindex('bool eventFilter(QObject* observed, QEvent* event) override {', 0, LIBRARY.index("// Consume Ctrl+Z ONLY"))
+        section = LIBRARY[start:LIBRARY.index('if (observed == parentWidget()', start)]
         for phrase in (
             'lastReaderCopy_.available()', 'QEvent::ShortcutOverride',
             'QEvent::KeyPress', '!QApplication::activeModalWidget()',
@@ -89,6 +89,7 @@ class ReaderCopyUndoContract(unittest.TestCase):
         smoke = LIBRARY[start:end]
         self.assertIn('box->button(QMessageBox::Cancel)) button->click()', smoke)
         self.assertIn('box->button(QMessageBox::Yes)) button->click()', smoke)
+        self.assertIn('folderSave->click()', smoke)
         self.assertIn('cancelled.isEmpty()', smoke)
         self.assertIn('sourcePdf.readAll() != targetPdf.readAll()', smoke)
         self.assertIn('sourceThumb.readAll() != targetThumb.readAll()', smoke)

@@ -46,3 +46,4 @@ jobs:
           echo "Full Windows build dispatched for exact audited source $SOURCE_SHA (current-folder save, toolbar alignment, and reader regressions; no release published)"
 # Keep the existing trailing copy, find and print controls in their original order.
 # Validate replacement without retaining the unreferenced legacy picker.
+# Validate the new button path while preserving prior undo and metadata contracts.

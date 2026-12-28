@@ -2071,6 +2071,75 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                 liveMemo(memo) && !paper->isHidden(); }),
                                "Paper memo search excluded the persisted A card"); query->clear();
             integrationRequire(host.screen()->grabWindow(0).save(report + ".memo.png"), "Could not capture integrated memo");
+            if(qEnvironmentVariableIntValue("LUNA_TRANSLATION_FIXTURE")==1) {
+                phase("native paper translation attach, open and unlink");
+                const QString original=a->getProgramController()->getOriginalFileName();
+                const QString pdf=QDir(QFileInfo(original).absolutePath()).filePath(QStringLiteral("Z-translation-fixture.pdf"));
+                integrationRequire(QFile::copy(original,pdf),"Could not stage the synthetic translation");
+                const QByteArray before=integrationBytes(pdf);
+                auto context=[&](const QString& path,const QString& actionName,bool picker) {
+                    QListWidgetItem* item=nullptr;
+                    auto* widget=integrationList(host,path,&item);
+                    if(!widget||!item||!widget->isVisible())return false;
+                    widget->scrollToItem(item);
+                    QCoreApplication::processEvents();
+                    widget=integrationList(host,path,&item);
+                    if(!widget||!item)return false;
+                    const QPoint point=widget->visualItemRect(item).center();
+                    if(!widget->viewport()->rect().contains(point))return false;
+                    bool chosen=false,selected=!picker;
+                    QTimer timer;
+                    QObject::connect(&timer,&QTimer::timeout,&host,[&] {
+                        if(picker && chosen && !selected) {
+                            if(auto* d=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                                d->setDirectory(QFileInfo(pdf).absolutePath());
+                                d->selectFile(pdf);
+                                if(auto* field=d->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"))) field->setText(pdf);
+                                selected=DocumentClaim::identity(d->selectedFiles().value(0))==DocumentClaim::identity(pdf);
+                                QMetaObject::invokeMethod(d,selected?"accept":"reject",Qt::DirectConnection);
+                            }
+                        }
+                        if(chosen)return;
+                        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                        if(!menu)return;
+                        for(auto* action:menu->actions())if(action->objectName()==actionName && action->isEnabled()) {
+                            chosen=true;menu->setActiveAction(action);integrationKey(VK_RETURN);return;
+                        }
+                        menu->close();
+                    });
+                    timer.start(25);
+                    bool clicked=integrationClick(host,widget->viewport(),point,true);
+                    timer.stop();
+                    return clicked&&chosen&&selected;
+                };
+                integrationRequire(context(original,QStringLiteral("LunaAddTranslation"),true),"Native Add Translation menu or PDF picker failed");
+                QListWidgetItem* child=nullptr;
+                QListWidget* childList=nullptr;
+                integrationRequire(integrationWait([&] {
+                    childList=integrationList(host,pdf,&child);
+                    return childList&&child&&!child->isHidden()&&child->data(Qt::UserRole+14).toBool();
+                }),"Translation did not appear as a distinct child");
+                integrationRequire(integrationBytes(pdf)==before && integrationBytes(original)==savedA,
+                    "Attach unexpectedly changed a PDF");
+                childList->scrollToItem(child);
+                QCoreApplication::processEvents();
+                childList=integrationList(host,pdf,&child);
+                integrationRequire(childList && child && integrationClick(host,childList->viewport(),childList->visualItemRect(child).center()),
+                    "Native translation row click failed");
+                integrationRequire(integrationWait([&] {
+                    return host.documentCount()==2 && ready(host.current()) &&
+                        DocumentClaim::identity(host.current()->getProgramController()->getOriginalFileName())==DocumentClaim::identity(pdf);
+                }),"Translation did not open in its own tab");
+                integrationRequire(host.closeTab(tabs->indexOf(host.current())) && host.documentCount()==1,
+                    "Could not close only the translation fixture tab");
+                integrationRequire(context(pdf,QStringLiteral("LunaDetachTranslation"),false),"Native Unlink Translation menu failed");
+                integrationRequire(integrationWait([&] {
+                    auto* widget=integrationList(host,pdf,&child);
+                    return widget&&child&&!child->data(Qt::UserRole+14).toBool();
+                }) && integrationBytes(pdf)==before && integrationBytes(original)==savedA,
+                    "Unlink removed, moved or modified a PDF");
+                result["nativeTranslationAddOpenUnlink"]=true;
+            }
             const QString sourceAForMove=a->getProgramController()->getOriginalFileName();
             const QString sourceThumbnail=luna::SidecarStorage::thumbnail(sourceAForMove,QStringLiteral(".png"));
             const QByteArray originalThumb=integrationBytes(sourceThumbnail);

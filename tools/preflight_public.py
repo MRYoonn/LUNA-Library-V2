@@ -114,7 +114,7 @@ APPROVED = {
     "tests/native_dialog/thumbnails.cpp",
     "src/lunafilemove.h", "src/lunaautofilename.h", "src/lunatrashundo.h", "src/lunalocalsync.h", "tests/native_dialog/filemoves.cpp",
     "src/lunasidecarpaths.h", "tests/native_dialog/sidecarstorage.cpp",
-    "src/lunamanualsi.h", "tests/native_dialog/manualsi.cpp",
+    "src/lunamanualsi.h", "src/lunalibraryattachments.h", "tests/native_dialog/manualsi.cpp",
     "tests/test_manual_si_contract.py", ".github/workflows/manual-si-build-once.yml",
     "tests/test_hidden_storage_contract.py",
     "src/lunadocumentclaim.h", "tests/native_dialog/documentclaims.cpp",

@@ -53,6 +53,16 @@ int main(int argc,char** argv) {
     const QString id=luna::DocumentClaim::identity(first.path);
     if(!bibliography.attachManualSI(id,QFileInfo(parent).fileName()))
         return fail("Cannot save manual SI association");
+    const QString translated=luna::DocumentClaim::identity(input);
+    if(!bibliography.setTranslationParent(translated,QFileInfo(parent).fileName()) ||
+       bibliography.setTranslationParent(translated,QStringLiteral("../elsewhere.pdf")) ||
+       bibliography.setTranslationParent(id,QFileInfo(parent).fileName()))
+        return fail("Translation and SI types were mixed, or invalid parent was accepted");
+    luna::Bibliography reloaded;
+    if(reloaded.record(translated).value("translationParentFile").toString()!=QFileInfo(parent).fileName() ||
+       !bibliography.setTranslationParent(translated,{}) || read(input)!=bytes ||
+       bibliography.record(translated).contains("translationParentFile"))
+        return fail("Translation relation did not persist and unlink without altering its PDF");
     const QVariantMap record=bibliography.record(id);
     if(!record.value("manualSI").toBool() ||
        record.value("manualSiParentFile").toString()!=QFileInfo(parent).fileName() ||

@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = (ROOT / "src/lunamanualsi.h").read_text("utf-8")
 BIB = (ROOT / "src/lunabibliography.h").read_text("utf-8")
-UI = (ROOT / "src/lunalibrary.cpp").read_text("utf-8")
+UI = (ROOT / "src/lunalibrary.cpp").read_text("utf-8") + (ROOT / "src/lunalibraryattachments.h").read_text("utf-8")
 NATIVE = (ROOT / "tests/native_dialog/manualsi.cpp").read_text("utf-8")
 CMAKE = (ROOT / "tests/native_dialog/CMakeLists.txt").read_text("utf-8")
 OVERLAY = (ROOT / "tools/apply_overlay.py").read_text("utf-8")
@@ -25,7 +25,7 @@ class ManualSIContracts(unittest.TestCase):
         self.assertIn('QFile::copy(source,target)', add)
         self.assertIn('if(!sameFolder) QFile::remove(target)', add)
         self.assertNotIn('renameWithoutReplacement', add)
-        self.assertIn('setTranslationParent(DocumentClaim::identity(path),{})', UI)
+        self.assertIn('changeTranslationParent(DocumentClaim::identity(path),{})', UI)
         self.assertIn('item.remove("translationParentFile")', BIB)
 
     def test_only_right_click_selected_si_is_attached(self):

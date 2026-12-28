@@ -893,6 +893,7 @@ jobs:
         id: tabs-test
         if: ${{ !inputs.native_tabs_proof }}
         env:
+          LUNA_TRANSLATION_FIXTURE: ${{ github.ref_name == 'fix/pdf-translation-attachments' && '1' || '' }}
           LUNA_BOOKMARK_FIXTURE: ${{ (github.ref_name == 'feat/reader-page-bookmarks' || github.ref_name == 'fix/save-open-pdf-current-folder' || (github.ref_name == 'fix/pdf-reading-order-first-open' || github.ref_name == 'fix/pdf-translation-attachments')) && '1' || '' }}
         shell: pwsh
         run: |

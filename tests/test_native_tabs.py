@@ -82,7 +82,7 @@ class NativeTabsContract(unittest.TestCase):
         self.assertEqual(tabs.count('integrationPanelClick(host, navigationToggle)'), 1)
         self.assertEqual(tabs.count('integrationPanelClick(host, documentsToggle)'), 1)
         self.assertIn('panelButton(libraryHeading, folders,', library)
-        self.assertIn('paperHeading->addWidget(panelButton(', library)
+        self.assertIn('paperHeading->addWidget(paperCollapse, 0, Qt::AlignVCenter);', library)
         self.assertIn('!host.findChild<QWidget*>(QStringLiteral("LunaTabCorner"))', tabs)
         self.assertIn('PDF tab top rule or paper/PDF header vertical alignment regressed', tabs)
         self.assertIn('Folding library moved the button to the wrong side of papers', tabs)

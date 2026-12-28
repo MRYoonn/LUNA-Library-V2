@@ -1534,7 +1534,7 @@ public:
         listMode->setFixedSize(29, 30);
         listMode->setCheckable(true);
         paperViewGroup->addButton(listMode);
-        titleRow->addWidget(listMode);
+        titleRow->addWidget(listMode, 0, Qt::AlignVCenter);
         auto* cardMode = new QToolButton(heading);
         cardMode->setObjectName(QStringLiteral("LunaCardViewMode"));
         cardMode->setAccessibleName(QStringLiteral("논문 카드형 보기"));
@@ -1544,7 +1544,7 @@ public:
         cardMode->setFixedSize(29, 30);
         cardMode->setCheckable(true);
         paperViewGroup->addButton(cardMode);
-        titleRow->addWidget(cardMode);
+        titleRow->addWidget(cardMode, 0, Qt::AlignVCenter);
         listMode->setChecked(compactPaperMode_);
         cardMode->setChecked(!compactPaperMode_);
         connect(listMode, &QToolButton::clicked, this, [this] { setPaperViewMode(true); });
@@ -4283,8 +4283,10 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
     if (libraryHeading && paperHeading) {
         libraryHeading->layout()->addWidget(panelButton(libraryHeading, folders,
             QStringLiteral("LunaNavigationCollapseButton")));
-        paperHeading->addWidget(panelButton(paperHeading->parentWidget(), documents,
-            QStringLiteral("LunaDocumentsCollapseButton")));
+        auto* paperCollapse = panelButton(paperHeading->parentWidget(), documents,
+            QStringLiteral("LunaDocumentsCollapseButton"));
+        paperCollapse->setFixedHeight(30);
+        paperHeading->addWidget(paperCollapse, 0, Qt::AlignVCenter);
     }
     // Restore controls live INSIDE the original two splitter slots, never
     // float above PDF or jump to the far side of the paper list.

@@ -81,9 +81,9 @@ class LibraryModes(unittest.TestCase):
         for name in ("LunaListViewMode", "LunaCardViewMode"):
             self.assertIn(name, self.cpp)
             self.assertIn("QToolButton#"+name, self.qss)
-        self.assertLess(self.cpp.index("titleRow->addWidget(listMode);"),
-                        self.cpp.index("titleRow->addWidget(cardMode);"))
-        self.assertLess(self.cpp.index("titleRow->addWidget(cardMode);"),
+        self.assertLess(self.cpp.index("titleRow->addWidget(listMode, 0, Qt::AlignVCenter);"),
+                        self.cpp.index("titleRow->addWidget(cardMode, 0, Qt::AlignVCenter);"))
+        self.assertLess(self.cpp.index("titleRow->addWidget(cardMode, 0, Qt::AlignVCenter);"),
                         self.cpp.index("titleRow->addWidget(addFile, 0, Qt::AlignVCenter);"))
         self.assertIn("LunaSaveOpenPdfToFolder", self.cpp)
         self.assertIn("copyOpenReaderToSelectedFolder(*viewer_)", self.cpp)
@@ -208,7 +208,7 @@ class LibraryModes(unittest.TestCase):
             'QStringLiteral("LunaNavigationFold")',
             'QStringLiteral("LunaDocumentsFold")',
             'libraryHeading->layout()->addWidget(panelButton(',
-            'paperHeading->addWidget(panelButton(',
+            'paperHeading->addWidget(paperCollapse, 0, Qt::AlignVCenter);',
             'library->navigationFold()->layout()->addWidget(restoreNav)',
             'library->documentsFold()->layout()->addWidget(restoreDocs)',
             'void toggleNavigation()', 'void toggleDocuments()',

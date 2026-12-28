@@ -1442,19 +1442,17 @@ public:
         bookmarkButton_->setAccessibleName(QStringLiteral("내 책갈피"));
         bookmarkMenu_=new QMenu(bookmarkButton_);
         bookmarkMenu_->setObjectName(QStringLiteral("LunaReaderBookmarksMenu"));
-        bookmarkButton_->setMenu(bookmarkMenu_);
-        bookmarkButton_->setPopupMode(QToolButton::InstantPopup);
+        // Avoid a native menu indicator: it reserves style-dependent space
+        // before the first polish and shifts the icon until the toolbar rebinds.
+        connect(bookmarkButton_, &QToolButton::clicked, this, [this] {
+            bookmarkMenu_->popup(bookmarkButton_->mapToGlobal(QPoint(0, bookmarkButton_->height())));
+        });
         connect(bookmarkMenu_, &QMenu::aboutToShow, this, [this] { populateBookmarks(); });
-        bookmarkButton_->setAutoRaise(true);
-        bookmarkButton_->setFixedSize(32,33);
-        bookmarkButton_->setIconSize(bar_->iconSize());
-        // InstantPopup still opens the list. Hide the offset native chevron
-        // so the bookmark icon shares the center line of the neighboring buttons.
-        bookmarkButton_->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; width: 0px; }"));
-        rightLayout->addWidget(bookmarkButton_, 0, Qt::AlignVCenter);
-        for (auto* button : {copyButton_,searchButton_,printButton_}) {
+        rightGroup_->setFixedHeight(34);
+        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_}) {
             button->setAutoRaise(true);
-            button->setFixedSize(32,33);
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            button->setFixedSize(32,34);
             button->setIconSize(bar_->iconSize());
             rightLayout->addWidget(button, 0, Qt::AlignVCenter);
         }
@@ -1567,6 +1565,9 @@ public:
         searchButton_->setDefaultAction(nativeAction(*editor_,"actionFind"));
         printButton_->setDefaultAction(nativeAction(*editor_,"actionPrint"));
         bar_->addAction(rightGroupAction_);
+        bar_->ensurePolished();
+        rightGroup_->ensurePolished();
+        rightGroup_->layout()->activate();
         bar_->show();
         synchronize();
     }

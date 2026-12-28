@@ -48,6 +48,7 @@ QToolBar#mainToolBar QAbstractSpinBox { background:white; color:@TEXT@; border:1
 QToolBar#mainToolBar::separator { background:@LINE@; width:1px; margin:7px 3px; }
 QToolBar#LunaCommonReaderToolbar { background:white; border:0; border-bottom:1px solid @LINE@; spacing:5px; padding:0 13px; }
 QToolBar#LunaCommonReaderToolbar QToolButton { border:0; border-radius:7px; padding:0 7px; min-width:21px; min-height:34px; }
+QToolBar#LunaCommonReaderToolbar QWidget#LunaToolbarRightActions QToolButton { padding:0; min-width:0; min-height:0; }
 QToolBar#LunaCommonReaderToolbar QToolButton:hover { background:#E9F1FE; }
 QToolBar#LunaCommonReaderToolbar QToolButton:checked { background:#E3EFFF; }
 QToolBar#LunaCommonReaderToolbar QAbstractSpinBox, QToolBar#LunaCommonReaderToolbar QComboBox { background:white; color:#263D63; border:1px solid #D9E4F2; border-radius:7px; min-height:30px; padding:0 3px; }

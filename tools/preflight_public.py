@@ -130,6 +130,7 @@ APPROVED = {
     ".github/workflows/pdf-font-inventory-once.yml",
     ".github/workflows/copy-bibliography-build-once.yml",
     ".github/workflows/reader-copy-undo-once.yml",
+    ".github/workflows/pdf-reading-order-first-open-once.yml",
     ".github/workflows/reader-copy-build-once.yml",
     ".github/workflows/notability-vector-grid-once.yml",
     "tests/test_script_selection_patch.py",

@@ -57,7 +57,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             patch.INTRO + "\n" +
             patch.BEFORE_LINE + "\n" +
             patch.BEFORE_SPACE + "\n" +
-            patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER
+            patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER + "\n" +
+            patch.BEFORE_READING_RANGE + "\n" + patch.BEFORE_COPY_RANGE
         ).encode("utf-8")
         pinned = patch.PINNED_BLOB_SHA1
         try:
@@ -66,6 +67,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             result = patch.patch_bytes(original).decode()
             self.assertIn(patch.MARKER, result)
             self.assertIn("const bool nativeSameLine", result)
+            self.assertIn("!strictSelection && selectLunaReadingRange", result)
+            self.assertIn("candidate.base()", result)
             self.assertIn("nativeSameLine || isLunaInlineScript", result)
             self.assertIn("!isLunaInlineScript(previousCharacter, currentCharacter)", result)
             self.assertIn("xMin < xMax && yMin == yMax", result)
@@ -100,7 +103,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         original = (
             patch.INTRO + "\n" + patch.BEFORE_LINE + "\n" +
             patch.BEFORE_SPACE + "\n" +
-            patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER
+            patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER + "\n" +
+            patch.BEFORE_READING_RANGE + "\n" + patch.BEFORE_COPY_RANGE
         ).encode("utf-8")
         digest = hashlib.sha1(
             b"blob " + str(len(original)).encode() + b"\x00" + original

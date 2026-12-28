@@ -600,6 +600,47 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             return fail("Could not mark native citation fixture");
         if (!copy(false) || !copy(true))
             return fail("Native clipboard order changed over a saved highlight");
+        checkpoint("Reader phase: native same-page column transition across a marked line");
+        const auto crossColumn = [&](bool reverse) {
+            const auto view = proxy->getSnapshot();
+            const auto* page = view.getPageSnapshot(1);
+            if (!page) return false;
+            const auto layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
+            QPoint start, end;
+            bool gotStart = false, gotEnd = false;
+            for (const auto& block : layout.getTextBlocks()) {
+                for (const auto& line : block.getLines()) {
+                    const auto& chars = line.getCharacters();
+                    QString raw;
+                    for (const auto& c : chars) raw += c.character;
+                    if (raw == expected) {
+                        start = page->pageToDeviceMatrix.map(chars.front().boundingBox.boundingRect().center() - QPointF(1.5, 0)).toPoint();
+                        gotStart = true;
+                    }
+                    // Drawn Helvetica spaces may be reconstructed by the
+                    // clipboard rather than returned as native glyphs.
+                    raw.remove(QLatin1Char(' '));
+                    if (raw == QStringLiteral("RIGHTCOLUMN")) {
+                        const auto afterT = chars[4].boundingBox.boundingRect().center() + QPointF(1.5, 0);
+                        end = page->pageToDeviceMatrix.map(afterT).toPoint();
+                        gotEnd = true;
+                    }
+                }
+            }
+            if (!gotStart || !gotEnd || !widget->rect().contains(start) || !widget->rect().contains(end))
+                return false;
+            if (reverse) std::swap(start, end);
+            QApplication::clipboard()->clear();
+            widget->setFocus();
+            mouse(widget, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+            mouse(widget, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
+            mouse(widget, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+            key(widget, Qt::Key_C, Qt::ControlModifier);
+            return QApplication::clipboard()->text().simplified() ==
+                QStringLiteral("C(sp3)-H CF3-H Left tail text Right head text RIGHT");
+        };
+        if (!crossColumn(false) || !crossColumn(true))
+            return fail("Cross-column Ctrl+C lost intervening left/right lines or selected beyond the endpoint");
         undo->trigger();
         if (!waitFor([&] { return count() == 0; })) return fail("Could not undo fixture highlight");
     }

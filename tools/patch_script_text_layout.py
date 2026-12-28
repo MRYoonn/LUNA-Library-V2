@@ -136,6 +136,131 @@ BEFORE_HORIZONTAL_ORDER = r'''            if (itLineA == itLineB && itLineA != l
 AFTER_HORIZONTAL_ORDER = r'''            if (horizontalDragHitsBlock || (itLineA == itLineB && itLineA != lines.cend()))
 '''
 
+BEFORE_READING_RANGE = r'''PDFTextSelection PDFTextLayout::createTextSelection(PDFInteger pageIndex, const QPointF& point1, const QPointF& point2, QColor selectionColor, bool strictSelection)
+{
+    PDFTextSelection selection;
+'''
+AFTER_READING_RANGE = r'''// Map each mouse position to a caret in the existing logical line order.
+// A rectangular marquee cuts off the bottom of column one and the top of
+// column two. Select a contiguous reading range instead of intersecting a box.
+static bool selectLunaReadingRange(const PDFTextBlocks& blocks, PDFInteger page,
+                                  QPointF a, QPointF b, QColor color,
+                                  PDFTextSelection& selection)
+{
+    struct Hit
+    {
+        PDFCharacterPointer caret;
+        QRectF lineBox;
+        qreal distance = std::numeric_limits<qreal>::infinity();
+        bool supported = false;
+    };
+    auto locate = [&](QPointF point)
+    {
+        Hit hit;
+        const PDFTextLine* selectedLine = nullptr;
+        for (size_t bi = 0; bi < blocks.size(); ++bi)
+        {
+            const auto& lines = blocks[bi].getLines();
+            for (size_t li = 0; li < lines.size(); ++li)
+            {
+                const auto& line = lines[li];
+                if (line.getCharacters().empty()) continue;
+                const QRectF box = line.getBoundingBox().boundingRect();
+                const qreal dx = point.x() - qBound(box.left(), point.x(), box.right());
+                const qreal dy = point.y() - qBound(box.top(), point.y(), box.bottom());
+                // Prefer the nearest line, breaking overlapping-box ties
+                // by its center. Then snap horizontally, even on scripts.
+                const qreal distance = dx * dx + dy * dy +
+                    0.04 * qPow(point.y() - box.center().y(), 2);
+                if (distance >= hit.distance) continue;
+                hit.distance = distance;
+                hit.lineBox = box;
+                hit.caret = { page, bi, li, 0 };
+                selectedLine = &line;
+            }
+        }
+        if (!selectedLine) return hit;
+        const auto& glyphs = selectedLine->getCharacters();
+        const qreal angle = glyphs.front().angle;
+        hit.supported = (angle <= 2.0 || angle >= 358.0) &&
+            std::none_of(glyphs.begin(), glyphs.end(), [](const TextCharacter& glyph) {
+                const auto d = glyph.character.direction();
+                return d == QChar::DirR || d == QChar::DirAL;
+            });
+        for (const auto& glyph : glyphs)
+        {
+            if (point.x() <= glyph.boundingBox.boundingRect().center().x()) break;
+            ++hit.caret.characterIndex;
+        }
+        return hit;
+    };
+
+    if (a == b) return true;
+    Hit start = locate(a), end = locate(b);
+    if (!start.supported || !end.supported) return false;
+    // A horizontal drag wholly in white space between lines is not text.
+    if (a.y() == b.y() && start.caret.blockIndex == end.caret.blockIndex &&
+        start.caret.lineIndex == end.caret.lineIndex &&
+        (a.y() < start.lineBox.top() || a.y() > start.lineBox.bottom()))
+        return true;
+    if (end.caret < start.caret) std::swap(start, end);
+
+    PDFTextSelectionItems ranges;
+    for (size_t bi = start.caret.blockIndex; bi <= end.caret.blockIndex; ++bi)
+    {
+        const auto& lines = blocks[bi].getLines();
+        PDFCharacterPointer first, last;
+        const size_t firstLine = bi == start.caret.blockIndex ? start.caret.lineIndex : 0;
+        const size_t lastLine = bi == end.caret.blockIndex ? end.caret.lineIndex + 1 : lines.size();
+        for (size_t li = firstLine; li < lastLine; ++li)
+        {
+            const auto& chars = lines[li].getCharacters();
+            if (chars.empty()) continue;
+            const size_t from = bi == start.caret.blockIndex && li == start.caret.lineIndex
+                ? start.caret.characterIndex : 0;
+            const size_t to = bi == end.caret.blockIndex && li == end.caret.lineIndex
+                ? end.caret.characterIndex : chars.size();
+            if (from >= to) continue;
+            if (!first.isValid()) first = { page, bi, li, from };
+            last = { page, bi, li, to - 1 };
+        }
+        if (first.isValid()) ranges.emplace_back(first, last);
+    }
+    selection.addItems(ranges, color);
+    selection.build();
+    return true;
+}
+
+PDFTextSelection PDFTextLayout::createTextSelection(PDFInteger pageIndex, const QPointF& point1, const QPointF& point2, QColor selectionColor, bool strictSelection)
+{
+    PDFTextSelection selection;
+
+    if (!strictSelection && selectLunaReadingRange(m_blocks, pageIndex, point1, point2,
+                                                 selectionColor, selection))
+        return selection;
+'''
+BEFORE_COPY_RANGE = r'''    auto it = std::find(m_characterPointers.cbegin(), m_characterPointers.cend(), begin);
+    auto itEnd = std::find(m_characterPointers.cbegin(), m_characterPointers.cend(), end);
+'''
+AFTER_COPY_RANGE = r'''    const auto first = m_characterPointers.cbegin();
+    const auto pastLast = m_characterPointers.cend();
+    auto it = std::find(first, pastLast, begin);
+    auto itEnd = std::find(first, pastLast, end);
+    // A removed soft hyphen can be a range endpoint. Do not accidentally
+    // extend the selection to the rest of the page or return an empty copy.
+    if (it == pastLast)
+        it = std::find_if(first, pastLast, [&](const PDFCharacterPointer& p) {
+            return p.isValid() && !(p < begin) && !(end < p);
+        });
+    if (itEnd == pastLast)
+    {
+        const auto candidate = std::find_if(m_characterPointers.crbegin(), m_characterPointers.crend(),
+            [&](const PDFCharacterPointer& p) { return p.isValid() && !(end < p) && !(p < begin); });
+        if (candidate != m_characterPointers.crend()) itEnd = std::prev(candidate.base());
+    }
+    if (it == pastLast || itEnd == pastLast) return QString();
+'''
+
 TOOL_ANCHOR = "void PDFSelectTextTool::mouseReleaseEvent(QWidget* widget, QMouseEvent* event)\n"
 PAGE_RANGE_HELPER = r'''// A drag across pages has two page-local endpoints. Build the same per-block
 // ranges used by Select All, trimming only the first and last pages.
@@ -221,6 +346,8 @@ def patch_bytes(original: bytes) -> bytes:
     source = replace_one(source, BEFORE_SPACE, AFTER_SPACE)
     source = replace_one(source, BEFORE_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_BLOCK)
     source = replace_one(source, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER)
+    source = replace_one(source, BEFORE_READING_RANGE, AFTER_READING_RANGE)
+    source = replace_one(source, BEFORE_COPY_RANGE, AFTER_COPY_RANGE)
     return source.encode("utf-8").replace(b"\n", line_ending)
 
 def patch_tool_bytes(original: bytes) -> bytes:

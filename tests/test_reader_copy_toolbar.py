@@ -21,7 +21,7 @@ class ReaderCopyToolbarContracts(unittest.TestCase):
         self.assertIn('LunaRightCopyCurrentPdf', group)
         self.assertIn('file-add', group)
         self.assertIn('setAccessibleName', group)
-        self.assertIn('for (auto* button : {copyButton_,searchButton_,printButton_})', group)
+        self.assertIn('for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_})', group)
         self.assertLess(group.index('LunaRightCopyCurrentPdf'),
                         group.index('LunaRightSearch'))
         self.assertLess(group.index('LunaRightSearch'),

@@ -1094,12 +1094,24 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             readerBar->actions().contains(a->findChild<QAction*>(QStringLiteral("actionRedo"))),
             "Print/Search did not remain on the right or native undo/redo toolbar actions were lost");
         integrationRequire(bookmarkRight && copyRight, "Bookmark or current-PDF toolbar button missing");
+        // This is the first loaded PDF, before any tab switch, panel toggle
+        // or marker/menu click. Compare the actions to the row itself as well.
         for (auto* button : {bookmarkRight, copyRight, searchRight, printRight}) {
+            const int center = button->mapTo(readerBar,button->rect().center()).y();
             integrationRequire(button->iconSize()==readerBar->iconSize() &&
-                button->mapTo(readerBar,button->rect().center()).y()==
-                    printRight->mapTo(readerBar,printRight->rect().center()).y(),
-                "Right toolbar icons do not share the same vertical center");
+                center==printRight->mapTo(readerBar,printRight->rect().center()).y() &&
+                qAbs(center-readerBar->rect().center().y())<=1 &&
+                !button->menu(), "First-open toolbar icons do not share the same vertical center");
         }
+        if (auto* listMode=host.findChild<QToolButton*>(QStringLiteral("LunaListViewMode"));
+                listMode && listMode->isVisible()) {
+            for (const char* name : {"LunaCardViewMode", "LunaSaveOpenPdfToFolder", "LunaDocumentsCollapseButton"}) {
+                auto* button=host.findChild<QToolButton*>(QString::fromLatin1(name));
+                integrationRequire(button && button->mapTo(&host,button->rect().center()).y() ==
+                    listMode->mapTo(&host,listMode->rect().center()).y(), "First-open paper-header icon is off center");
+            }
+        }
+        result["firstOpenToolbarIconCenters"] = true;
         auto* eighth=host.findChild<QAction*>(QStringLiteral("LunaPinnedMarkerChoice8"));
         integrationRequire(eighth && eighth->isCheckable(), "Eighth marker pin/unpin action missing");
         QSettings settings;

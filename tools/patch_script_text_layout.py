@@ -136,6 +136,102 @@ BEFORE_HORIZONTAL_ORDER = r'''            if (itLineA == itLineB && itLineA != l
 AFTER_HORIZONTAL_ORDER = r'''            if (horizontalDragHitsBlock || (itLineA == itLineB && itLineA != lines.cend()))
 '''
 
+BEFORE_COLUMN_ORDER = r'''    std::map<size_t, PDFTextLines> blockToLines;
+'''
+AFTER_COLUMN_ORDER = r'''    // Keep clear two-column body text in document order even when a
+    // full-width heading bridges the two columns in native block grouping.
+    // Apply before numbering blocks so drawing and clipboard agree.
+    if ((angle <= 2.0 || angle >= 358.0) && lineCount >= 4 && lineCount <= 400)
+    {
+        std::vector<qreal> starts;
+        bool ltr = true;
+        for (size_t i = 0; i < lineCount; ++i)
+        {
+            starts.push_back(lineBoundingRects[i].left());
+            for (const auto& glyph : lines[i].getCharacters())
+            {
+                const auto direction = glyph.character.direction();
+                if (direction == QChar::DirR || direction == QChar::DirAL) ltr = false;
+            }
+        }
+        std::sort(starts.begin(), starts.end());
+        std::vector<size_t> chosen[4];
+        qreal bestGap = 0;
+        bool ambiguous = false;
+        for (size_t split = 1; ltr && split < starts.size(); ++split)
+        {
+            const qreal gap = starts[split] - starts[split - 1];
+            if (gap < 28) continue;
+            const qreal rightEdgeOfGutter = starts[split];
+            std::vector<size_t> groups[4];
+            QRectF body[2];
+            for (size_t i = 0; i < lineCount; ++i)
+            {
+                const QRectF& box = lineBoundingRects[i];
+                const int side = box.left() >= rightEdgeOfGutter ? 1 :
+                    (box.right() <= rightEdgeOfGutter - 4 ? 0 : -1);
+                if (side < 0) continue;
+                groups[side + 1].push_back(i);
+                body[side] = body[side].united(box);
+            }
+            if (groups[1].size() < 2 || groups[2].size() < 2 ||
+                qMin(body[0].bottom(), body[1].bottom()) -
+                    qMax(body[0].top(), body[1].top()) < 8) continue;
+            const QRectF combined = body[0].united(body[1]);
+            bool spansBody = false;
+            for (size_t i = 0; i < lineCount; ++i)
+            {
+                const QRectF& box = lineBoundingRects[i];
+                if (box.left() >= rightEdgeOfGutter || box.right() <= rightEdgeOfGutter - 4)
+                    continue;
+                if (box.center().y() > combined.bottom()) groups[0].push_back(i);
+                else if (box.center().y() < combined.top()) groups[3].push_back(i);
+                else { spansBody = true; break; }
+            }
+            if (spansBody) continue;
+            if (bestGap > 0) ambiguous = true;
+            if (gap > bestGap)
+            {
+                bestGap = gap;
+                for (int j = 0; j < 4; ++j) chosen[j] = std::move(groups[j]);
+            }
+        }
+        if (bestGap > 0 && !ambiguous)
+        {
+            const QTransform inverse = angleMatrix.inverted();
+            for (auto& group : chosen)
+            {
+                std::stable_sort(group.begin(), group.end(), [&](size_t a, size_t b) {
+                    const auto& x = lineBoundingRects[a];
+                    const auto& y = lineBoundingRects[b];
+                    return std::make_pair(-qRound(x.center().y() * 100), x.left()) <
+                           std::make_pair(-qRound(y.center().y() * 100), y.left());
+                });
+                size_t previous = lineCount;
+                PDFTextLines segment;
+                auto flush = [&]() {
+                    if (segment.empty()) return;
+                    PDFTextBlock block(qMove(segment));
+                    block.applyTransform(inverse);
+                    m_blocks.emplace_back(qMove(block));
+                    segment.clear();
+                };
+                for (size_t index : group)
+                {
+                    const size_t originalBlock = textBlocksUF.find(index);
+                    if (originalBlock != previous) flush();
+                    segment.push_back(qMove(lines[index]));
+                    previous = originalBlock;
+                }
+                flush();
+            }
+            return;
+        }
+    }
+
+    std::map<size_t, PDFTextLines> blockToLines;
+'''
+
 BEFORE_READING_RANGE = r'''PDFTextSelection PDFTextLayout::createTextSelection(PDFInteger pageIndex, const QPointF& point1, const QPointF& point2, QColor selectionColor, bool strictSelection)
 {
     PDFTextSelection selection;
@@ -346,6 +442,7 @@ def patch_bytes(original: bytes) -> bytes:
     source = replace_one(source, BEFORE_SPACE, AFTER_SPACE)
     source = replace_one(source, BEFORE_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_BLOCK)
     source = replace_one(source, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER)
+    source = replace_one(source, BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER)
     source = replace_one(source, BEFORE_READING_RANGE, AFTER_READING_RANGE)
     source = replace_one(source, BEFORE_COPY_RANGE, AFTER_COPY_RANGE)
     return source.encode("utf-8").replace(b"\n", line_ending)

@@ -40,6 +40,11 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QClipboard>
+#include <QContextMenuEvent>
+#include <QDir>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QUrl>
 #include <QTreeWidget>
 #include <QLabel>
 #include <QMenu>
@@ -68,6 +73,40 @@
 
 namespace luna {
 namespace {
+QString chromeExecutable() {
+#ifdef Q_OS_WIN
+    const QString appPaths = QStringLiteral("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe");
+    for (const QString& hive : {QStringLiteral("HKEY_CURRENT_USER"), QStringLiteral("HKEY_LOCAL_MACHINE")}) {
+        const QSettings registration(hive + QLatin1Char('\\') + appPaths, QSettings::NativeFormat);
+        const QFileInfo candidate(registration.value(QStringLiteral("Default")).toString());
+        if (candidate.isAbsolute() && candidate.isFile() &&
+            candidate.fileName().compare(QStringLiteral("chrome.exe"), Qt::CaseInsensitive) == 0)
+            return candidate.absoluteFilePath();
+    }
+    for (const char* rootName : {"LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"}) {
+        const QString root = qEnvironmentVariable(rootName);
+        if (root.isEmpty() || !QDir::isAbsolutePath(root)) continue;
+        const QFileInfo candidate(QDir(root).filePath(QStringLiteral("Google/Chrome/Application/chrome.exe")));
+        if (candidate.isFile()) return candidate.absoluteFilePath();
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("chrome.exe"));
+#elif defined(Q_OS_MAC)
+    const QString app = QStringLiteral("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    return QFileInfo(app).isExecutable() ? app : QString();
+#else
+    const QString chrome = QStandardPaths::findExecutable(QStringLiteral("google-chrome"));
+    return chrome.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("google-chrome-stable")) : chrome;
+#endif
+}
+
+QUrl selectionSearchUrl(const QString& selected) {
+    const QByteArray query = QUrl::toPercentEncoding(selected.simplified());
+    // Do not silently transmit only part of a long selection, or exceed
+    // the browser/search endpoint's practical URL limit.
+    if (query.isEmpty() || query.size() > 7000) return {};
+    return QUrl::fromEncoded(QByteArray("https://www.google.com/search?q=") + query);
+}
+
 // One scalable stroke style, including disabled/checked states and high DPI.
 class ReaderIcon final : public QIconEngine {
 public:
@@ -1122,6 +1161,43 @@ private:
         if (found && manager->setAnnotationRectangle(annotation, pageRect))
             manager->selectAnnotation(annotation, true); // Keep handles visible after moving.
     }
+    bool popupSelectedText(const QPoint& globalPos) {
+        auto* controller = window_.getProgramController();
+        auto* tools = controller ? controller->getToolManager() : nullptr;
+        auto* select = tools ? tools->getSelectTextTool() : nullptr;
+        if (!select || tools->getActiveTool() != select) return false;
+        // Native PDF4QT checks CopyContent permission in getSelectedText().
+        // Do not source either command from raw glyphs or stale clipboard data.
+        const QString selected = select->getSelectedText();
+        if (selected.trimmed().isEmpty()) return false;
+        if (selectionMenu_ && selectionMenu_->isVisible()) return true;
+        auto* menu = new QMenu(draw_);
+        selectionMenu_ = menu;
+        menu->setObjectName(QStringLiteral("LunaPdfSelectionMenu"));
+        connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+        auto* copy = menu->addAction(QStringLiteral("복사"));
+        copy->setObjectName(QStringLiteral("LunaPdfSelectionCopy"));
+        connect(copy, &QAction::triggered, menu, [selected] {
+            QApplication::clipboard()->setText(selected, QClipboard::Clipboard);
+        });
+        auto* search = menu->addAction(QStringLiteral("Chrome으로 검색"));
+        search->setObjectName(QStringLiteral("LunaPdfSelectionChromeSearch"));
+        search->setData(selectionSearchUrl(selected));
+        connect(search, &QAction::triggered, menu, [this, search] {
+            const QUrl url = search->data().toUrl();
+            if (url.isEmpty()) {
+                QMessageBox::information(&window_, QStringLiteral("Chrome으로 검색"),
+                    QStringLiteral("선택한 글이 너무 길어요. 검색할 부분만 다시 선택해 주세요."));
+                return;
+            }
+            const QString chrome = chromeExecutable();
+            if (chrome.isEmpty() || !QProcess::startDetached(chrome, {url.toString(QUrl::FullyEncoded)}))
+                QMessageBox::information(&window_, QStringLiteral("Chrome으로 검색"),
+                    QStringLiteral("Google Chrome을 열 수 없어요. 설치 상태를 확인해 주세요."));
+        });
+        menu->popup(globalPos);
+        return true;
+    }
     bool eventFilter(QObject* object, QEvent* event) override {
         // Handle only the PDF draw widget; never steal mouse/key events
         // globally from the native tab shell, toolbar, menus or QDialogs.
@@ -1171,6 +1247,17 @@ private:
         if (event->type() == QEvent::MouseButtonRelease &&
             static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton)
             return true;
+        if (event->type() == QEvent::MouseButtonPress && !textBox_->isChecked()) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::RightButton &&
+                popupSelectedText(mouse->globalPosition().toPoint())) return true;
+        }
+        if (event->type() == QEvent::ContextMenu && !textBox_->isChecked()) {
+            auto* context = static_cast<QContextMenuEvent*>(event);
+            if (context->reason() == QContextMenuEvent::Keyboard &&
+                popupSelectedText(draw_->mapToGlobal(draw_->rect().center()))) return true;
+            if (selectionMenu_ && selectionMenu_->isVisible()) return true;
+        }
         if (event->type() == QEvent::MouseButtonDblClick && checked("actionSelectText") &&
             !textBox_->isChecked()) {
             auto* mouse = static_cast<QMouseEvent*>(event);
@@ -1225,8 +1312,8 @@ private:
             auto* mouse = static_cast<QMouseEvent*>(event);
             QPointF end;
             auto* proxy = window_.getProgramController()->getPdfWidget()->getDrawWidgetProxy();
-            const bool good = mouse->button() == Qt::LeftButton &&
-                (mouse->pos() - press_).manhattanLength() >= QApplication::startDragDistance() &&
+            if (mouse->button() != Qt::LeftButton) return false;
+            const bool good = (mouse->pos() - press_).manhattanLength() >= QApplication::startDragDistance() &&
                 proxy->getPageUnderPoint(mouse->pos(), &end) == selectionPage_;
             if (!good) clearPendingSelection();
             else {
@@ -1303,6 +1390,7 @@ private:
     QRubberBand* rubber_ = nullptr;
     pdf::PDFInteger selectionPage_ = -1;
     QPointF selectionStart_, selectionEnd_;
+    QPointer<QMenu> selectionMenu_;
 };
 
 // Shell-owned presentation only. Native QAction ownership and each Editor's

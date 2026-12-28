@@ -30,6 +30,7 @@
 #include <QPainterPath>
 #include <QTimer>
 #include <QClipboard>
+#include <QUrlQuery>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -595,6 +596,33 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         };
         if (!copy(false) || !copy(true) || count() != 0)
             return fail("Native clipboard order before mark or two-column exclusion failed");
+        checkpoint("Reader phase: right-click selection Copy and Chrome search");
+        {
+            QPoint first, last;
+            if (!endpoints(first, last)) return fail("Right-click fixture is outside the viewport");
+            const QPoint at = (first + last) / 2;
+            QApplication::clipboard()->clear();
+            // Dispatch the same native PDF viewport right button event as
+            // a user. Search is inspected without ever opening a website.
+            mouse(widget, QEvent::MouseButtonPress, at, Qt::RightButton, Qt::RightButton);
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu || menu->objectName() != QStringLiteral("LunaPdfSelectionMenu"))
+                return fail("Selected text right-click menu missing");
+            auto* menuCopy = menu->findChild<QAction*>(QStringLiteral("LunaPdfSelectionCopy"));
+            auto* menuSearch = menu->findChild<QAction*>(QStringLiteral("LunaPdfSelectionChromeSearch"));
+            const QUrl url = menuSearch ? menuSearch->data().toUrl() : QUrl();
+            if (!menuCopy || !menuSearch || !QApplication::clipboard()->text().isEmpty() ||
+                url.scheme() != QStringLiteral("https") || url.host() != QStringLiteral("www.google.com") ||
+                url.path() != QStringLiteral("/search") ||
+                QUrlQuery(url).queryItemValue(QStringLiteral("q"), QUrl::FullyDecoded) != expected)
+                return fail("Copy/Search menu did not preserve the selected text or emitted an unintended copy");
+            const QPoint copyPoint = menu->actionGeometry(menuCopy).center();
+            mouse(menu, QEvent::MouseMove, copyPoint, Qt::NoButton, Qt::NoButton);
+            mouse(menu, QEvent::MouseButtonPress, copyPoint, Qt::LeftButton, Qt::LeftButton);
+            mouse(menu, QEvent::MouseButtonRelease, copyPoint, Qt::LeftButton, Qt::NoButton);
+            if (!waitFor([&] { return QApplication::clipboard()->text().trimmed() == expected; }))
+                return fail("Clicking Copy did not copy the selected PDF text");
+        }
         color->trigger();
         if (!waitFor([&] { return count() == 1 && select->isChecked(); }))
             return fail("Could not mark native citation fixture");

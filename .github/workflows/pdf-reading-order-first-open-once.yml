@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
+          python -m pip install --disable-pip-version-check PyMuPDF==1.28.2
           python -B tools/preflight_public.py
           python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Dispatch Windows validation for this exact branch head

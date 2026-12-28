@@ -30,6 +30,7 @@
 #include <QPainterPath>
 #include <QTimer>
 #include <QClipboard>
+#include <QUrl>
 #include <QUrlQuery>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -633,7 +634,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             const auto view = proxy->getSnapshot();
             const auto* page = view.getPageSnapshot(1);
             if (!page) return false;
-            const auto layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
+            const pdf::PDFTextLayout layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
             QPoint start, end;
             bool gotStart = false, gotEnd = false;
             for (const auto& block : layout.getTextBlocks()) {

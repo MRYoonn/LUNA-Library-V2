@@ -339,8 +339,12 @@ public:
         trace("close-tab-request", editor);
         auto* owned = session(editor);
         if (!owned || owned->loading || (!editor->getProgramController()->getDocument() && owned->identity.isEmpty())) { trace("empty-or-loading-close-noop", editor); return false; }
-        activate(editor); auto* controller = editor->getProgramController();
-        if (!controller->canClose() || !controller->askForSaveDocumentBeforeClose()) return false;
+        // Ctrl+W already targets the active editor. Rebinding its panels and
+        // toolbar during the key press can restart pending reader activation.
+        if (current() != editor) activate(editor);
+        auto* controller = editor->getProgramController();
+        if (!controller->canClose()) { trace("close-tab-controller-busy", editor); return false; }
+        if (!controller->askForSaveDocumentBeforeClose()) { trace("close-tab-save-not-approved", editor); return false; }
         if (tabs_->count() == 1) {
             // Keep the already-owned Editor/model alive as the empty reader.
             for (auto* popup : editor->findChildren<QDialog*>()) if (popup->isVisible() && popup->windowFlags().testFlag(Qt::Popup)) popup->reject();
@@ -2197,8 +2201,17 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             host.trace("close-key-observed", host.current());
         };
         if (!restore) {
-            auto* second = host.open(liveBSource()); integrationRequire(second && integrationWait([&] { return ready(second); }) && host.documentCount() == 2, "Two-document repeated-close setup failed");
-            keyClose(0); integrationRequire(host.documentCount() == 1, "First of two Ctrl+W keys closed the wrong document");
+            QPointer<Editor> first = host.current();
+            auto* second = host.open(liveBSource());
+            integrationRequire(second && integrationWait([&] {
+                return host.current() == second && ready(second) &&
+                    !second->getProgramController()->getIsBusy() &&
+                    !second->property("LunaMoveRestorePending").toBool();
+            }) && host.documentCount() == 2, "Two-document repeated-close setup failed");
+            integrationRequire(!second->getProgramController()->hasUnsavedChanges(),
+                "Freshly reopened second PDF unexpectedly has unsaved changes");
+            keyClose(0); integrationRequire(host.documentCount() == 1 && first && host.current() == first,
+                "First of two Ctrl+W keys closed the wrong document");
             keyClose(1); integrationRequire(host.documentCount() == 0, "Second Ctrl+W did not leave an empty window");
             keyClose(2); integrationRequire(host.documentCount() == 0, "Third Ctrl+W changed the empty document state");
         } else {

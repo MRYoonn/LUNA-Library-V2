@@ -601,7 +601,7 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         if (!copy(false) || !copy(true))
             return fail("Native clipboard order changed over a saved highlight");
         checkpoint("Reader phase: native same-page column transition across a marked line");
-        const auto crossColumn = [&](bool reverse) {
+        const auto columnCopy = [&](bool crossColumn, bool reverse) {
             const auto view = proxy->getSnapshot();
             const auto* page = view.getPageSnapshot(1);
             if (!page) return false;
@@ -613,13 +613,16 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                     const auto& chars = line.getCharacters();
                     QString raw;
                     for (const auto& c : chars) raw += c.character;
-                    if (raw == expected) {
-                        start = page->pageToDeviceMatrix.map(chars.front().boundingBox.boundingRect().center() - QPointF(1.5, 0)).toPoint();
-                        gotStart = true;
-                    }
+                    const bool leftStart = raw == expected;
                     // Drawn Helvetica spaces may be reconstructed by the
                     // clipboard rather than returned as native glyphs.
                     raw.remove(QLatin1Char(' '));
+                    if ((crossColumn && leftStart) ||
+                        (!crossColumn && raw == QStringLiteral("Rightheadtext"))) {
+                        const auto beforeFirst = chars.front().boundingBox.boundingRect().center() - QPointF(1.5, 0);
+                        start = page->pageToDeviceMatrix.map(beforeFirst).toPoint();
+                        gotStart = true;
+                    }
                     if (raw == QStringLiteral("RIGHTCOLUMN")) {
                         const auto afterT = chars[4].boundingBox.boundingRect().center() + QPointF(1.5, 0);
                         end = page->pageToDeviceMatrix.map(afterT).toPoint();
@@ -636,11 +639,18 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             mouse(widget, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
             mouse(widget, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
             key(widget, Qt::Key_C, Qt::ControlModifier);
-            return QApplication::clipboard()->text().simplified() ==
-                QStringLiteral("C(sp3)-H CF3-H Left tail text Right head text RIGHT");
+            const QString wanted = crossColumn ?
+                QStringLiteral("C(sp3)-H CF3-H Left tail text Right head text RIGHT") :
+                QStringLiteral("Right head text RIGHT");
+            const QString copied = QApplication::clipboard()->text().simplified();
+            if (copied != wanted) qWarning() << "Synthetic two-column clipboard:" << copied << "expected:" << wanted;
+            return copied == wanted;
         };
-        if (!crossColumn(false) || !crossColumn(true))
+        if (!columnCopy(true, false) || !columnCopy(true, true))
             return fail("Cross-column Ctrl+C lost intervening left/right lines or selected beyond the endpoint");
+        checkpoint("Reader phase: native right-column-only drag excludes the marked left column");
+        if (!columnCopy(false, false) || !columnCopy(false, true))
+            return fail("Right-column-only Ctrl+C selected left-column text or lost right-column text");
         undo->trigger();
         if (!waitFor([&] { return count() == 0; })) return fail("Could not undo fixture highlight");
     }

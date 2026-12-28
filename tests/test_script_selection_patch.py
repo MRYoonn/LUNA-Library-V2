@@ -58,6 +58,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             patch.BEFORE_LINE + "\n" +
             patch.BEFORE_SPACE + "\n" +
             patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER + "\n" +
+            patch.BEFORE_COLUMN_ORDER + "\n" +
             patch.BEFORE_READING_RANGE + "\n" + patch.BEFORE_COPY_RANGE
         ).encode("utf-8")
         pinned = patch.PINNED_BLOB_SHA1
@@ -75,6 +76,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             self.assertIn("horizontalDragHitsBlock || (itLineA == itLineB", result)
             self.assertNotIn(patch.BEFORE_LINE, result)
             self.assertNotIn(patch.BEFORE_SPACE, result)
+            self.assertIn(patch.AFTER_COLUMN_ORDER, result)
             with self.assertRaisesRegex(ValueError, "blob SHA mismatch"):
                 patch.patch_bytes(result.encode())
             crlf = original.replace(b"\n", b"\r\n")
@@ -104,6 +106,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             patch.INTRO + "\n" + patch.BEFORE_LINE + "\n" +
             patch.BEFORE_SPACE + "\n" +
             patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER + "\n" +
+            patch.BEFORE_COLUMN_ORDER + "\n" +
             patch.BEFORE_READING_RANGE + "\n" + patch.BEFORE_COPY_RANGE
         ).encode("utf-8")
         digest = hashlib.sha1(

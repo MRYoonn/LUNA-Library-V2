@@ -377,7 +377,9 @@ public:
         const bool expanded=index.data(Qt::UserRole+12).toBool();
         painter->drawText(area.adjusted(13,3,-6,-1),Qt::AlignVCenter|Qt::AlignLeft,
             (expanded?QStringLiteral("▾  "):QStringLiteral("▸  "))+
-             QStringLiteral("Supporting Information (%1)").arg(count));
+             (index.data(Qt::UserRole+15).toInt()>0
+              ? QStringLiteral("첨부 PDF (%1)").arg(count)
+              : QStringLiteral("Supporting Information (%1)").arg(count)));
         painter->restore();
     }
     void paintSIChild(QPainter* painter,const QStyleOptionViewItem& option,
@@ -393,7 +395,8 @@ public:
             QRect(r.left()+12,r.top()+10,20,24));
         QFont font=option.font;font.setFamily(QStringLiteral("Malgun Gothic"));font.setPixelSize(12);
         painter->setFont(font);painter->setPen(QColor(kNAVY));
-        const QString name=QFileInfo(index.data(Qt::UserRole).toString()).completeBaseName();
+        const QString name=(index.data(Qt::UserRole+14).toBool()?QStringLiteral("번역본 · "):QString())+
+            QFileInfo(index.data(Qt::UserRole).toString()).completeBaseName();
         painter->drawText(r.adjusted(42,4,-10,-4),Qt::AlignVCenter|Qt::AlignLeft,
             QFontMetrics(font).elidedText(name,Qt::ElideRight,qMax(12,r.width()-60)));
         painter->restore();
@@ -1770,6 +1773,10 @@ public:
                     if(child==after || QFileInfo(child).isSymLink())continue;
                     const QString id=DocumentClaim::identity(child);
                     const QVariantMap data=bibliography_.record(id);
+                    if(data.value("translationParentFile").toString().compare(
+                           oldPdf.fileName(),Qt::CaseInsensitive)==0 &&
+                       bibliography_.setTranslationParent(id,renamed.fileName()) && localSync_)
+                        localSync_->publish(child);
                     if(data.value("manualSI").toBool() &&
                        data.value("manualSiParentFile").toString().compare(
                            oldPdf.fileName(),Qt::CaseInsensitive)==0) {
@@ -2882,6 +2889,8 @@ private:
         // filename in the destination directory.
         if (bibliography_.record(from).value("manualSI").toBool())
             bibliography_.detachManualSI(to);
+        if (!bibliography_.record(from).value("translationParentFile").toString().isEmpty())
+            bibliography_.setTranslationParent(to,{});
         QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
                            QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
         const QString a = openedDateKey(source), b = openedDateKey(destination);
@@ -3223,21 +3232,26 @@ private:
             row->setData(Qt::UserRole+11,0);     // parent SI count
             row->setData(Qt::UserRole+12,false); // parent expanded
             row->setData(Qt::UserRole+13,QString());
+            row->setData(Qt::UserRole+14,false); // translation child
+            row->setData(Qt::UserRole+15,0); // parent translation count
             items.insert(row->data(Qt::UserRole).toString().toCaseFolded(),row);
         }
         QHash<QListWidgetItem*,QList<QListWidgetItem*>> grouped;
         for(int i=0;i<list->count();++i) {
             auto* si=list->item(i);
             const QVariantMap info=si->data(Qt::UserRole+5).toMap();
-            if(!info.value("manualSI").toBool())continue;
-            const QString parentName=info.value("manualSiParentFile").toString();
+            const bool linkedSI=info.value("manualSI").toBool();
+            const QString parentName=info.value(linkedSI?"manualSiParentFile":"translationParentFile").toString();
             if(!luna::ManualSI::validParentFileName(parentName))continue;
             const QString siPath=si->data(Qt::UserRole).toString();
             const QString fullParent=QDir(QFileInfo(siPath).absolutePath())
                 .filePath(parentName).toCaseFolded();
             auto* parent=items.value(fullParent,nullptr);
-            if(!parent || parent==si || parent->data(Qt::UserRole+5).toMap()
-                .value("manualSI").toBool())continue;
+            if(!parent || parent==si)continue;
+            const auto parentInfo=parent->data(Qt::UserRole+5).toMap();
+            if(parentInfo.value("manualSI").toBool() ||
+               !parentInfo.value("translationParentFile").toString().isEmpty())continue;
+            si->setData(Qt::UserRole+14,!linkedSI);
             grouped[parent].append(si);
         }
         if(grouped.isEmpty())return;
@@ -3249,6 +3263,9 @@ private:
             const bool expanded=expandedSIParents_.contains(parentPath);
             parent->setData(Qt::UserRole+11,it.value().size());
             parent->setData(Qt::UserRole+12,expanded);
+            int translations=0;
+            for(auto* child:it.value()) if(child->data(Qt::UserRole+14).toBool()) ++translations;
+            parent->setData(Qt::UserRole+15,translations);
             int offset=0;
             for(auto* si:it.value()) {
                 const int oldIndex=list->row(si);
@@ -3280,6 +3297,77 @@ private:
             list->viewport()->update();
         }
     }
+    void addTranslationPdf(const QString& parent) {
+        const QFileInfo paper(parent);
+        if(!paper.isFile() || paper.isSymLink()) return;
+        const QString picked=QFileDialog::getOpenFileName(this,
+            QStringLiteral("번역본 PDF 선택"),paper.absolutePath(),QStringLiteral("PDF 파일 (*.pdf *.PDF)"));
+        if(picked.isEmpty()) return;
+        const QFileInfo input(picked);
+        const QString source=input.canonicalFilePath();
+        const auto warn=[this](const QString& message) {
+            QMessageBox::warning(this,QStringLiteral("번역본 연결 실패"),message);
+        };
+        if(!input.isFile() || input.isSymLink() || source.isEmpty() ||
+           !luna::ManualSI::validParentFileName(input.fileName()) ||
+           source.compare(paper.canonicalFilePath(),Qt::CaseInsensitive)==0) {
+            warn(QStringLiteral("원문과 다른 PDF 파일을 선택하세요."));
+            return;
+        }
+        const QString sourceId=DocumentClaim::identity(source);
+        const QVariantMap record=bibliography_.record(sourceId);
+        const QString prior=record.value("translationParentFile").toString();
+        const bool sameFolder=input.canonicalPath().compare(paper.canonicalPath(),Qt::CaseInsensitive)==0;
+        if(record.value("manualSI").toBool() || (!prior.isEmpty() &&
+           (!sameFolder || prior.compare(paper.fileName(),Qt::CaseInsensitive)!=0))) {
+            warn(QStringLiteral("이미 다른 첨부로 연결된 PDF입니다. 먼저 기존 연결을 해제하세요."));
+            return;
+        }
+        QString target=source;
+        if(sameFolder) {
+            QDirIterator siblings(paper.absolutePath(),QStringList{QStringLiteral("*.pdf"),QStringLiteral("*.PDF")},
+                QDir::Files | QDir::NoSymLinks);
+            while(siblings.hasNext()) {
+                const auto child=bibliography_.record(DocumentClaim::identity(siblings.next()));
+                if(child.value("translationParentFile").toString().compare(input.fileName(),Qt::CaseInsensitive)==0 ||
+                   child.value("manualSiParentFile").toString().compare(input.fileName(),Qt::CaseInsensitive)==0) {
+                    warn(QStringLiteral("다른 PDF가 이 파일에 연결되어 있으므로 번역본으로 붙일 수 없습니다."));
+                    return;
+                }
+            }
+        } else {
+            for(auto* editor:window()->findChildren<pdfviewer::PDFEditorMainWindow*>()) {
+                auto* controller=editor->getProgramController();
+                if(!controller || !controller->getDocument() ||
+                   DocumentClaim::identity(controller->getOriginalFileName())!=sourceId)continue;
+                auto* undo=controller->findChild<pdfviewer::PDFUndoRedoManager*>();
+                if(controller->getIsBusy() || !undo || !undo->isCurrentSaved()) {
+                    warn(QStringLiteral("번역본의 변경을 저장한 뒤 다시 선택하세요."));
+                    return;
+                }
+            }
+            const QString stem=QStringLiteral("번역본 · ")+luna::ManualSI::safeTitle(input.completeBaseName());
+            target.clear();
+            for(int n=1;n<=999;++n) {
+                const QString candidate=QDir(paper.absolutePath()).filePath(
+                    stem+(n==1?QString():QStringLiteral(" (%1)").arg(n))+QStringLiteral(".pdf"));
+                if(luna::ManualSI::targetIsClean(candidate)) { target=candidate; break; }
+            }
+            if(target.isEmpty() || !QFile::copy(source,target)) {
+                warn(QStringLiteral("원문 폴더에 번역본을 복사할 수 없습니다. 기존 파일은 그대로입니다."));
+                return;
+            }
+        }
+        if(!bibliography_.setTranslationParent(DocumentClaim::identity(target),paper.fileName())) {
+            if(!sameFolder) QFile::remove(target); // Remove only the new import.
+            warn(QStringLiteral("연결 정보를 저장할 수 없습니다. 원래 파일은 그대로입니다."));
+            return;
+        }
+        expandedSIParents_.insert(parent);
+        model_->refreshPdfCounts(root_);
+        pages_->setCurrentIndex(0);
+        selectFolder(paper.absolutePath());
+    }
     void addManualSI(const QString& parent) {
         const QFileInfo paper(parent);
         if(!paper.isFile() || paper.isSymLink())return;
@@ -3289,6 +3377,11 @@ private:
         if(selected.isEmpty())return;
         const QString sourceIdentity=DocumentClaim::identity(selected);
         const QVariantMap existing=bibliography_.record(sourceIdentity);
+        if(!existing.value("translationParentFile").toString().isEmpty()) {
+            QMessageBox::warning(this,QStringLiteral("번역본 연결 유지"),
+                QStringLiteral("이미 번역본으로 연결된 파일입니다. SI로 바꾸려면 먼저 연결을 해제하세요."));
+            return;
+        }
         if(existing.value("manualSI").toBool() &&
            existing.value("manualSiParentFile").toString().compare(
                 paper.fileName(),Qt::CaseInsensitive)!=0) {
@@ -3421,7 +3514,9 @@ private:
         connect(favoriteAction, &QAction::triggered, this, [this, list] {
             if (auto* item = list->currentItem()) toggleFavorite(item->data(Qt::UserRole).toString());
         });
-        connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) { openItem(item); });
+        connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+            if (!item->data(Qt::UserRole+14).toBool()) openItem(item);
+        });
         connect(list, &QListWidget::customContextMenuRequested, this, [this, list](const QPoint& point) {
             auto* item = list->itemAt(point);
             if (!item) return;
@@ -3461,7 +3556,15 @@ private:
             const bool manualChild=item->data(Qt::UserRole+5).toMap().value("manualSI").toBool();
             auto* addSI=menu.addAction(QStringLiteral("SI 추가…"));
             addSI->setObjectName(QStringLiteral("LunaAddManualSI"));
-            addSI->setEnabled(!manualChild);
+            const bool linkedTranslation=!fileRecord.value("translationParentFile").toString().isEmpty();
+            if(linkedTranslation) renameFromTitle->setEnabled(false);
+            addSI->setEnabled(!manualChild && !linkedTranslation);
+            auto* addTranslation=menu.addAction(QStringLiteral("번역본 추가…"));
+            addTranslation->setObjectName(QStringLiteral("LunaAddTranslation"));
+            addTranslation->setEnabled(!manualChild && !linkedTranslation);
+            auto* unlinkTranslation=menu.addAction(QStringLiteral("번역본 연결 해제 (파일 유지)"));
+            unlinkTranslation->setObjectName(QStringLiteral("LunaDetachTranslation"));
+            unlinkTranslation->setEnabled(linkedTranslation);
             auto* unlinkSI=menu.addAction(QStringLiteral("SI 연결 해제 (파일 유지)"));
             unlinkSI->setObjectName(QStringLiteral("LunaDetachManualSI"));
             unlinkSI->setEnabled(manualChild);
@@ -3532,6 +3635,9 @@ private:
             else if (chosen == refreshCitation) refreshOriginalBibliography(path);
             else if (chosen == addSI) addManualSI(path);
             else if (chosen == unlinkSI) detachManualSI(path);
+            else if (chosen == addTranslation) addTranslationPdf(path);
+            else if (chosen == unlinkTranslation &&
+                     bibliography_.setTranslationParent(DocumentClaim::identity(path),{})) refreshFileLists();
             else if (chosen == copy) {
                 if (list->selectedItems().isEmpty()) list->setCurrentItem(item);
                 copySelectedPdfs(list);
@@ -3558,6 +3664,10 @@ private:
             const auto* delegate = static_cast<DocumentCard*>(list->itemDelegate());
             const QRect hit = delegate && delegate->compact() ?
                 DocumentCard::compactFavoriteRect(rect) : DocumentCard::favoriteRect(rect);
+            if (item->data(Qt::UserRole+14).toBool()) {
+                openItem(item);
+                return;
+            }
             if (hit.contains(cursor))
                 toggleFavorite(item->data(Qt::UserRole).toString());
         });

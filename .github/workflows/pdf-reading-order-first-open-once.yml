@@ -1,7 +1,7 @@
 name: Validate PDF reading order and first-open toolbar on Windows
 on:
   push:
-    branches: [fix/pdf-reading-order-first-open]
+    branches: [fix/pdf-reading-order-first-open, fix/pdf-translation-attachments]
 permissions:
   actions: write
   contents: read

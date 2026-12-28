@@ -16,6 +16,18 @@ OVERLAY = (ROOT / "tools/apply_overlay.py").read_text("utf-8")
 
 
 class ManualSIContracts(unittest.TestCase):
+    def test_translation_pdf_has_its_own_relation_and_never_renames_in_place(self):
+        add = UI.split("void addTranslationPdf", 1)[1].split("void addManualSI", 1)[0]
+        self.assertIn('"LunaAddTranslation"', UI)
+        self.assertIn('"LunaDetachTranslation"', UI)
+        self.assertIn('"translationParentFile"', BIB)
+        self.assertIn('luna::ManualSI::targetIsClean(candidate)', add)
+        self.assertIn('QFile::copy(source,target)', add)
+        self.assertIn('if(!sameFolder) QFile::remove(target)', add)
+        self.assertNotIn('renameWithoutReplacement', add)
+        self.assertIn('setTranslationParent(DocumentClaim::identity(path),{})', UI)
+        self.assertIn('item.remove("translationParentFile")', BIB)
+
     def test_only_right_click_selected_si_is_attached(self):
         self.assertIn('QStringLiteral("SI 추가…")',UI)
         self.assertIn('QStringLiteral("LunaAddManualSI")',UI)

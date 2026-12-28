@@ -93,6 +93,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -377,7 +378,9 @@ public:
         const bool expanded=index.data(Qt::UserRole+12).toBool();
         painter->drawText(area.adjusted(13,3,-6,-1),Qt::AlignVCenter|Qt::AlignLeft,
             (expanded?QStringLiteral("▾  "):QStringLiteral("▸  "))+
-             QStringLiteral("Supporting Information (%1)").arg(count));
+             (index.data(Qt::UserRole+15).toInt()>0
+              ? QStringLiteral("첨부 PDF (%1)").arg(count)
+              : QStringLiteral("Supporting Information (%1)").arg(count)));
         painter->restore();
     }
     void paintSIChild(QPainter* painter,const QStyleOptionViewItem& option,
@@ -393,7 +396,8 @@ public:
             QRect(r.left()+12,r.top()+10,20,24));
         QFont font=option.font;font.setFamily(QStringLiteral("Malgun Gothic"));font.setPixelSize(12);
         painter->setFont(font);painter->setPen(QColor(kNAVY));
-        const QString name=QFileInfo(index.data(Qt::UserRole).toString()).completeBaseName();
+        const QString name=(index.data(Qt::UserRole+14).toBool()?QStringLiteral("번역본 · "):QString())+
+            QFileInfo(index.data(Qt::UserRole).toString()).completeBaseName();
         painter->drawText(r.adjusted(42,4,-10,-4),Qt::AlignVCenter|Qt::AlignLeft,
             QFontMetrics(font).elidedText(name,Qt::ElideRight,qMax(12,r.width()-60)));
         painter->restore();
@@ -1708,7 +1712,7 @@ public:
             if(localSync_ && !applyingRemote_) localSync_->publish(identity);
             // Only metadata changes trigger physical renaming; ordinary browsing
             // never rewrites files. Open PDFs remain queued until they close.
-            if (!applyingRemote_ && !identity.isEmpty()) {
+            if (!applyingRemote_ && !changingTranslationLink_ && !identity.isEmpty()) {
                 pendingTitleRenames_.insert(identity);
                 // A newly verified parent title can rename its already-linked
                 // SI without asking the user to revisit every child document.
@@ -1770,6 +1774,10 @@ public:
                     if(child==after || QFileInfo(child).isSymLink())continue;
                     const QString id=DocumentClaim::identity(child);
                     const QVariantMap data=bibliography_.record(id);
+                    if(data.value("translationParentFile").toString().compare(
+                           oldPdf.fileName(),Qt::CaseInsensitive)==0 &&
+                       bibliography_.setTranslationParent(id,renamed.fileName()) && localSync_)
+                        localSync_->publish(child);
                     if(data.value("manualSI").toBool() &&
                        data.value("manualSiParentFile").toString().compare(
                            oldPdf.fileName(),Qt::CaseInsensitive)==0) {
@@ -2882,6 +2890,8 @@ private:
         // filename in the destination directory.
         if (bibliography_.record(from).value("manualSI").toBool())
             bibliography_.detachManualSI(to);
+        if (!bibliography_.record(from).value("translationParentFile").toString().isEmpty())
+            bibliography_.setTranslationParent(to,{});
         QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
                            QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
         const QString a = openedDateKey(source), b = openedDateKey(destination);
@@ -3214,149 +3224,7 @@ private:
         }
     }
 
-    void arrangeManualSIRows(QListWidget* list) {
-        if(!list)return;
-        QHash<QString,QListWidgetItem*> items;
-        for(int i=0;i<list->count();++i) {
-            auto* row=list->item(i);
-            row->setData(Qt::UserRole+10,false); // inline child
-            row->setData(Qt::UserRole+11,0);     // parent SI count
-            row->setData(Qt::UserRole+12,false); // parent expanded
-            row->setData(Qt::UserRole+13,QString());
-            items.insert(row->data(Qt::UserRole).toString().toCaseFolded(),row);
-        }
-        QHash<QListWidgetItem*,QList<QListWidgetItem*>> grouped;
-        for(int i=0;i<list->count();++i) {
-            auto* si=list->item(i);
-            const QVariantMap info=si->data(Qt::UserRole+5).toMap();
-            if(!info.value("manualSI").toBool())continue;
-            const QString parentName=info.value("manualSiParentFile").toString();
-            if(!luna::ManualSI::validParentFileName(parentName))continue;
-            const QString siPath=si->data(Qt::UserRole).toString();
-            const QString fullParent=QDir(QFileInfo(siPath).absolutePath())
-                .filePath(parentName).toCaseFolded();
-            auto* parent=items.value(fullParent,nullptr);
-            if(!parent || parent==si || parent->data(Qt::UserRole+5).toMap()
-                .value("manualSI").toBool())continue;
-            grouped[parent].append(si);
-        }
-        if(grouped.isEmpty())return;
-        // Keep the top-level paper model intact: only physically associated
-        // SI PDFs are re-ordered immediately beneath their manual parent.
-        for(auto it=grouped.cbegin();it!=grouped.cend();++it) {
-            auto* parent=it.key();
-            const QString parentPath=parent->data(Qt::UserRole).toString();
-            const bool expanded=expandedSIParents_.contains(parentPath);
-            parent->setData(Qt::UserRole+11,it.value().size());
-            parent->setData(Qt::UserRole+12,expanded);
-            int offset=0;
-            for(auto* si:it.value()) {
-                const int oldIndex=list->row(si);
-                if(oldIndex<0)continue;
-                auto* moved=list->takeItem(oldIndex);
-                moved->setData(Qt::UserRole+10,true);
-                moved->setData(Qt::UserRole+13,parentPath);
-                list->insertItem(list->row(parent)+1+offset++,moved);
-                moved->setHidden(!expanded && query_->text().isEmpty());
-            }
-        }
-        QMetaObject::invokeMethod(list,"doItemsLayout",Qt::QueuedConnection);
-    }
-    void toggleManualSIGroup(const QString& parent) {
-        if(expandedSIParents_.contains(parent))expandedSIParents_.remove(parent);
-        else expandedSIParents_.insert(parent);
-        for(auto* list:{folderPdfs_,allPdfs_,historyPdfs_}) {
-            if(!list)continue;
-            for(int i=0;i<list->count();++i) {
-                auto* row=list->item(i);
-                if(row->data(Qt::UserRole).toString()==parent &&
-                   row->data(Qt::UserRole+11).toInt()>0)
-                    row->setData(Qt::UserRole+12,expandedSIParents_.contains(parent));
-                if(row->data(Qt::UserRole+10).toBool() &&
-                   row->data(Qt::UserRole+13).toString()==parent)
-                    row->setHidden(!expandedSIParents_.contains(parent) &&
-                                  query_->text().isEmpty());
-            }
-            list->viewport()->update();
-        }
-    }
-    void addManualSI(const QString& parent) {
-        const QFileInfo paper(parent);
-        if(!paper.isFile() || paper.isSymLink())return;
-        const QString selected=QFileDialog::getOpenFileName(this,
-            QStringLiteral("Supporting Information 추가 · PDF 선택"),
-            paper.absolutePath(),QStringLiteral("PDF 파일 (*.pdf *.PDF)"));
-        if(selected.isEmpty())return;
-        const QString sourceIdentity=DocumentClaim::identity(selected);
-        const QVariantMap existing=bibliography_.record(sourceIdentity);
-        if(existing.value("manualSI").toBool() &&
-           existing.value("manualSiParentFile").toString().compare(
-                paper.fileName(),Qt::CaseInsensitive)!=0) {
-            QMessageBox::warning(this,QStringLiteral("SI 연결 충돌"),
-                QStringLiteral("선택한 SI는 다른 원논문에 연결되어 있습니다. 먼저 기존 연결을 해제해 주세요."));
-            return;
-        }
-        // Renaming the selected PDF currently open in the native editor
-        // could invalidate its document/annotation controller. Never do it.
-        const QString title=bibliography_.record(DocumentClaim::identity(parent))
-            .value("title",paper.completeBaseName()).toString();
-        const QFileInfo selectedInfo(selected);
-        const bool sameFolder=selectedInfo.canonicalPath().compare(
-            paper.canonicalPath(),Qt::CaseInsensitive)==0;
-        const bool renameNeeded=sameFolder &&
-            !luna::ManualSI::alreadyNamed(selectedInfo.fileName(),title);
-        const QString opened=viewer_->getProgramController()->getOriginalFileName();
-        if(renameNeeded && !opened.isEmpty() &&
-           QFileInfo(opened).canonicalFilePath()==selectedInfo.canonicalFilePath()) {
-            QMessageBox::information(this,QStringLiteral("열린 SI PDF"),
-                QStringLiteral("현재 열린 SI PDF를 닫은 후 추가해 주세요. 주석과 저장 내용을 보존합니다."));
-            return;
-        }
-        const auto placed=luna::ManualSI::placeNextToParent(selected,parent,title);
-        if(!placed.success) {
-            QMessageBox::warning(this,QStringLiteral("SI 추가 실패"),placed.error);
-            return;
-        }
-        if(placed.renamedExisting) {
-            QString error;
-            if(!luna::reconcileExplorerRename(placed.previousPath,placed.path,bibliography_,&error)) {
-                // Attempt the exact reverse rename + metadata reconciliation.
-                // If this fails, do not delete either user's PDF or sidecar.
-                QString rollback;
-                if(luna::renameWithoutReplacement(placed.path,placed.previousPath)) {
-                    if(!luna::reconcileExplorerRename(
-                           placed.path,placed.previousPath,bibliography_,&rollback))
-                        rollback=QStringLiteral("이전 이름의 메타데이터를 자동 복구하지 못했습니다.");
-                } else rollback=QStringLiteral("이전 파일명으로 되돌리지 못했습니다.");
-                QMessageBox::warning(this,QStringLiteral("SI 이름 변경 취소"),
-                    QStringLiteral("SI PDF와 기존 주석·서지정보 연결을 확인할 수 없습니다.\\n%1\\n%2")
-                        .arg(error,rollback));
-                return;
-            }
-        }
-        const QString siId=DocumentClaim::identity(placed.path);
-        if(!bibliography_.attachManualSI(siId,paper.fileName())) {
-            // Deleting an existing SI is never allowed. For an imported SI,
-            // only the newly copied PDF can be removed on failed attachment.
-            if(!placed.reusedExisting && !placed.renamedExisting)QFile::remove(placed.path);
-            QMessageBox::warning(this,QStringLiteral("SI 연결 실패"),
-                QStringLiteral("기존 SI와 서지정보는 보존했습니다. 다시 연결해 주세요."));
-            return;
-        }
-        QString syncError;
-        if(localSync_ && !localSync_->publish(placed.path,&syncError))
-            QMessageBox::warning(this,QStringLiteral("SI 동기화 확인 필요"),
-                QStringLiteral("로컬 SI 연결은 완료됐지만 MYBOX 메타데이터 저장을 확인하세요.\\n")+syncError);
-        expandedSIParents_.insert(parent);
-        model_->refreshPdfCounts(root_);
-        pages_->setCurrentIndex(0);
-        selectFolder(paper.absolutePath());
-    }
-    void detachManualSI(const QString& path) {
-        if(!bibliography_.detachManualSI(DocumentClaim::identity(path)))return;
-        if(localSync_)localSync_->publish(path);
-        refreshFileLists();
-    }
+#include "lunalibraryattachments.h"
 
     QListWidget* makePdfList(QWidget* parent) {
         auto* list = new PaperFileList(parent);
@@ -3421,7 +3289,9 @@ private:
         connect(favoriteAction, &QAction::triggered, this, [this, list] {
             if (auto* item = list->currentItem()) toggleFavorite(item->data(Qt::UserRole).toString());
         });
-        connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) { openItem(item); });
+        connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+            if (!item->data(Qt::UserRole+14).toBool()) openItem(item);
+        });
         connect(list, &QListWidget::customContextMenuRequested, this, [this, list](const QPoint& point) {
             auto* item = list->itemAt(point);
             if (!item) return;
@@ -3461,7 +3331,15 @@ private:
             const bool manualChild=item->data(Qt::UserRole+5).toMap().value("manualSI").toBool();
             auto* addSI=menu.addAction(QStringLiteral("SI 추가…"));
             addSI->setObjectName(QStringLiteral("LunaAddManualSI"));
-            addSI->setEnabled(!manualChild);
+            const bool linkedTranslation=!fileRecord.value("translationParentFile").toString().isEmpty();
+            if(linkedTranslation) renameFromTitle->setEnabled(false);
+            addSI->setEnabled(!manualChild && !linkedTranslation);
+            auto* addTranslation=menu.addAction(QStringLiteral("번역본 추가…"));
+            addTranslation->setObjectName(QStringLiteral("LunaAddTranslation"));
+            addTranslation->setEnabled(!manualChild && !linkedTranslation);
+            auto* unlinkTranslation=menu.addAction(QStringLiteral("번역본 연결 해제 (파일 유지)"));
+            unlinkTranslation->setObjectName(QStringLiteral("LunaDetachTranslation"));
+            unlinkTranslation->setEnabled(linkedTranslation);
             auto* unlinkSI=menu.addAction(QStringLiteral("SI 연결 해제 (파일 유지)"));
             unlinkSI->setObjectName(QStringLiteral("LunaDetachManualSI"));
             unlinkSI->setEnabled(manualChild);
@@ -3532,6 +3410,9 @@ private:
             else if (chosen == refreshCitation) refreshOriginalBibliography(path);
             else if (chosen == addSI) addManualSI(path);
             else if (chosen == unlinkSI) detachManualSI(path);
+            else if (chosen == addTranslation) addTranslationPdf(path);
+            else if (chosen == unlinkTranslation &&
+                     changeTranslationParent(DocumentClaim::identity(path),{})) refreshFileLists();
             else if (chosen == copy) {
                 if (list->selectedItems().isEmpty()) list->setCurrentItem(item);
                 copySelectedPdfs(list);
@@ -3558,6 +3439,10 @@ private:
             const auto* delegate = static_cast<DocumentCard*>(list->itemDelegate());
             const QRect hit = delegate && delegate->compact() ?
                 DocumentCard::compactFavoriteRect(rect) : DocumentCard::favoriteRect(rect);
+            if (item->data(Qt::UserRole+14).toBool()) {
+                openItem(item);
+                return;
+            }
             if (hit.contains(cursor))
                 toggleFavorite(item->data(Qt::UserRole).toString());
         });

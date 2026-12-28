@@ -9,13 +9,25 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = (ROOT / "src/lunamanualsi.h").read_text("utf-8")
 BIB = (ROOT / "src/lunabibliography.h").read_text("utf-8")
-UI = (ROOT / "src/lunalibrary.cpp").read_text("utf-8")
+UI = (ROOT / "src/lunalibrary.cpp").read_text("utf-8") + (ROOT / "src/lunalibraryattachments.h").read_text("utf-8")
 NATIVE = (ROOT / "tests/native_dialog/manualsi.cpp").read_text("utf-8")
 CMAKE = (ROOT / "tests/native_dialog/CMakeLists.txt").read_text("utf-8")
 OVERLAY = (ROOT / "tools/apply_overlay.py").read_text("utf-8")
 
 
 class ManualSIContracts(unittest.TestCase):
+    def test_translation_pdf_has_its_own_relation_and_never_renames_in_place(self):
+        add = UI.split("void addTranslationPdf", 1)[1].split("void addManualSI", 1)[0]
+        self.assertIn('"LunaAddTranslation"', UI)
+        self.assertIn('"LunaDetachTranslation"', UI)
+        self.assertIn('"translationParentFile"', BIB)
+        self.assertIn('luna::ManualSI::targetIsClean(candidate)', add)
+        self.assertIn('QFile::copy(source,target)', add)
+        self.assertIn('if(!sameFolder) QFile::remove(target)', add)
+        self.assertNotIn('renameWithoutReplacement', add)
+        self.assertIn('changeTranslationParent(DocumentClaim::identity(path),{})', UI)
+        self.assertIn('item.remove("translationParentFile")', BIB)
+
     def test_only_right_click_selected_si_is_attached(self):
         self.assertIn('QStringLiteral("SI 추가…")',UI)
         self.assertIn('QStringLiteral("LunaAddManualSI")',UI)
@@ -74,7 +86,7 @@ class ManualSIContracts(unittest.TestCase):
         ):
             self.assertIn(token,NATIVE,token)
 
-    def test_card_and_list_group_only_manual_si(self):
+    def test_card_and_list_group_only_explicit_attachments(self):
         for token in (
             'static constexpr int kSIRowHeight = 46',
             'static constexpr int kSIFooterHeight = 29',
@@ -83,7 +95,10 @@ class ManualSIContracts(unittest.TestCase):
             'DocumentCard::siFooterRect(rect).contains(cursor)',
             'toggleManualSIGroup(',
             'void arrangeManualSIRows(QListWidget* list)',
-            'if(!info.value("manualSI").toBool())continue;',
+            'const bool linkedSI=info.value("manualSI").toBool();',
+            'info.value(linkedSI?"manualSiParentFile":"translationParentFile")',
+            'if(!luna::ManualSI::validParentFileName(parentName))continue;',
+            'si->setData(Qt::UserRole+14,!linkedSI);',
             'ManualSI::validParentFileName(parentName)',
             'list->insertItem(list->row(parent)+1+offset++,moved)',
             'moved->setHidden(!expanded && query_->text().isEmpty())',

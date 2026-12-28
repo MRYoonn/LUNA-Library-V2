@@ -1049,6 +1049,22 @@ public:
         return save(identity,item,false);
     }
 
+    bool setTranslationParent(const QString& identity, const QString& parentPdfName) {
+        if(identity.isEmpty()) return false;
+        if(!parentPdfName.isEmpty() &&
+           (QFileInfo(parentPdfName).fileName()!=parentPdfName ||
+            parentPdfName.contains(QLatin1Char('/')) ||
+            parentPdfName.contains(QLatin1Char('\\')) ||
+            parentPdfName.contains(QLatin1Char(':')) ||
+            QFileInfo(parentPdfName).suffix().compare(QStringLiteral("pdf"),Qt::CaseInsensitive)!=0))
+            return false;
+        QVariantMap item=record(identity);
+        if(item.value("manualSI").toBool()) return false;
+        if(parentPdfName.isEmpty()) item.remove("translationParentFile");
+        else item["translationParentFile"]=parentPdfName;
+        return save(identity,item,false);
+    }
+
     // Copy bibliography without changing either source or field provenance.
     // Never overwrite an existing destination record.
     bool cloneTo(const QString& sourceIdentity, const QString& destinationIdentity) {

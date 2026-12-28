@@ -359,6 +359,7 @@ def apply(root: Path, dry_run=False) -> None:
         folder / "lunaautofilename.h": (own / "lunaautofilename.h").read_bytes(),
         folder / "lunasidecarpaths.h": (own / "lunasidecarpaths.h").read_bytes(),
         folder / "lunamanualsi.h": (own / "lunamanualsi.h").read_bytes(),
+        folder / "lunalibraryattachments.h": (own / "lunalibraryattachments.h").read_bytes(),
         folder / "lunatabmoon.h": (own / "lunatabmoon.h").read_bytes(),
         folder / "lunapdfassociation.h": (own / "lunapdfassociation.h").read_bytes(),
         folder / "lunatrashundo.h": (own / "lunatrashundo.h").read_bytes(),

@@ -1513,7 +1513,6 @@ public:
         auto* titleRow = new QHBoxLayout;
         titleRow->setObjectName(QStringLiteral("LunaPaperHeadingLayout"));
         titleRow->setSpacing(3);
-        titleRow->addStrut(41); // Match the navigation header's icon center.
         // Right-side controls stay visible when the title has to contract.
         titleRow->addWidget(title, 1);
         title->hide();
@@ -4274,7 +4273,7 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
         button->setDefaultAction(action);
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
         button->setIconSize(QSize(18, 18));
-        button->setFixedSize(29, 30);
+        button->setFixedSize(29, 29);
         button->setAccessibleName(action->text() + QStringLiteral(" 접기 / 펼치기"));
         button->setToolTip(button->accessibleName());
         return button;

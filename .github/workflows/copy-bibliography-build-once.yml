@@ -47,3 +47,4 @@ jobs:
 # Keep the existing trailing copy, find and print controls in their original order.
 # Validate replacement without retaining the unreferenced legacy picker.
 # Validate the new button path while preserving prior undo and metadata contracts.
+# Retain the proven panel header and folded-rail vertical geometry.

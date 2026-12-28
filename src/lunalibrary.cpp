@@ -3046,39 +3046,6 @@ private:
         favorites_ = QSet<QString>(favorites.cbegin(), favorites.cend());
         refreshFileLists();
     }
-    void importPdfs() {
-        const QStringList files = QFileDialog::getOpenFileNames(this,
-            QStringLiteral("PDF 추가 · 원본을 유지하고 현재 폴더에 복사"), current_, QStringLiteral("PDF (*.pdf *.PDF)"));
-        QString opened;
-        QStringList imported;
-        for (const QString& path : files) {
-            const QFileInfo info(path);
-            if (!info.isFile() || info.suffix().compare(QStringLiteral("pdf"), Qt::CaseInsensitive) != 0) continue;
-            const QString target = QDir(current_).filePath(info.fileName());
-            if (info.canonicalFilePath() == QFileInfo(target).canonicalFilePath()) { opened = target; continue; }
-            const auto copied = copyPdfWithThumbnails(path, current_);
-            if (!copied.success) {
-                QMessageBox::warning(this, QStringLiteral("PDF 추가 실패"), copied.error);
-                continue;
-            }
-            cloneCopiedSettings(path, copied.documentPath);
-            opened = copied.documentPath;
-            imported.append(copied.documentPath);
-        }
-        if (opened.isEmpty()) return;
-        allTimer_->stop();
-        allIterator_.reset();
-        allScanned_ = false;
-        allPdfs_->clear();
-        folderTab_->setChecked(true);
-        pages_->setCurrentIndex(0);
-        selectFolder(current_);
-        // Opening the last file uses the existing owned-document worker.
-        // Independently scan other newly imported PDFs without opening tabs.
-        for (const QString& path : imported)
-            if(path!=opened) enqueueImportedMetadata(path);
-        openPdf(opened);
-    }
     bool eventFilter(QObject* observed, QEvent* event) override {
         // Consume Ctrl+Z ONLY for an immediately pending toolbar copy. Never
         // steal undo from text entry, a dirty PDF editor or a modal dialog.

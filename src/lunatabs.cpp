@@ -2108,9 +2108,18 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                         menu->close();
                     });
                     timer.start(25);
-                    bool clicked=integrationClick(host,widget->viewport(),point,true);
+                    const bool clicked=integrationClick(host,widget->viewport(),point,true);
+                    // SendInput only queues the mouse events. Pump the native
+                    // menu and modal picker before stopping their timer.
+                    const bool completed=clicked && integrationWait([&] { return chosen&&selected; });
                     timer.stop();
-                    return clicked&&chosen&&selected;
+                    result["nativeTranslationMenu"]=QJsonObject{
+                        {"clickQueued",clicked},{"actionChosen",chosen},{"fileSelected",selected}};
+                    if(!completed) {
+                        if(auto* d=qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))d->reject();
+                        if(auto* m=qobject_cast<QMenu*>(QApplication::activePopupWidget()))m->close();
+                    }
+                    return completed;
                 };
                 integrationRequire(context(original,QStringLiteral("LunaAddTranslation"),true),"Native Add Translation menu or PDF picker failed");
                 QListWidgetItem* child=nullptr;

@@ -86,7 +86,7 @@ class ManualSIContracts(unittest.TestCase):
         ):
             self.assertIn(token,NATIVE,token)
 
-    def test_card_and_list_group_only_manual_si(self):
+    def test_card_and_list_group_only_explicit_attachments(self):
         for token in (
             'static constexpr int kSIRowHeight = 46',
             'static constexpr int kSIFooterHeight = 29',
@@ -95,7 +95,10 @@ class ManualSIContracts(unittest.TestCase):
             'DocumentCard::siFooterRect(rect).contains(cursor)',
             'toggleManualSIGroup(',
             'void arrangeManualSIRows(QListWidget* list)',
-            'if(!info.value("manualSI").toBool())continue;',
+            'const bool linkedSI=info.value("manualSI").toBool();',
+            'info.value(linkedSI?"manualSiParentFile":"translationParentFile")',
+            'if(!luna::ManualSI::validParentFileName(parentName))continue;',
+            'si->setData(Qt::UserRole+14,!linkedSI);',
             'ManualSI::validParentFileName(parentName)',
             'list->insertItem(list->row(parent)+1+offset++,moved)',
             'moved->setHidden(!expanded && query_->text().isEmpty())',

@@ -893,7 +893,7 @@ jobs:
         id: tabs-test
         if: ${{ !inputs.native_tabs_proof }}
         env:
-          LUNA_BOOKMARK_FIXTURE: ${{ github.ref_name == 'feat/reader-page-bookmarks' && '1' || '' }}
+          LUNA_BOOKMARK_FIXTURE: ${{ (github.ref_name == 'feat/reader-page-bookmarks' || github.ref_name == 'fix/save-open-pdf-current-folder') && '1' || '' }}
         shell: pwsh
         run: |
           python -B tools/probe_tabs_integration_windows.py LUNA-Windows-Portable "$env:RUNNER_TEMP/luna-ui/integrated"
@@ -929,7 +929,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Goldset identified a wrong automatic DOI/title/last-author; inspect predictions before release' }
 
       - name: Native annotated text selection and clipboard round trip
-        if: github.ref_name == 'fix/adjacent-selection-runs-20261226' || github.ref_name == 'fix/quiet-highlight-hover-v312' || github.ref_name == 'feat/reader-page-bookmarks'
+        if: github.ref_name == 'fix/adjacent-selection-runs-20261226' || github.ref_name == 'fix/quiet-highlight-hover-v312' || github.ref_name == 'feat/reader-page-bookmarks' || github.ref_name == 'fix/save-open-pdf-current-folder'
         shell: pwsh
         run: |
           python -B tools/smoke_windows.py LUNA-Windows-Portable --screenshots-directory "$env:RUNNER_TEMP/luna-ui/selection"

@@ -1081,6 +1081,8 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
         auto* addMarker=host.findChild<QToolButton*>(QStringLiteral("LunaAddToolbarMarker"));
         auto* searchRight=host.findChild<QToolButton*>(QStringLiteral("LunaRightSearch"));
         auto* printRight=host.findChild<QToolButton*>(QStringLiteral("LunaRightPrint"));
+        auto* bookmarkRight=host.findChild<QToolButton*>(QStringLiteral("LunaReaderBookmarks"));
+        auto* copyRight=host.findChild<QToolButton*>(QStringLiteral("LunaRightCopyCurrentPdf"));
         auto* unsavedDot=host.findChild<QLabel*>(QStringLiteral("LunaReaderUnsavedStatus"));
         integrationRequire(readerBar && markerMenu && addMarker && searchRight && printRight && unsavedDot,
             "Custom marker menu, saved indicator or right-side reader actions missing");
@@ -1091,6 +1093,13 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             readerBar->actions().contains(a->findChild<QAction*>(QStringLiteral("actionUndo"))) &&
             readerBar->actions().contains(a->findChild<QAction*>(QStringLiteral("actionRedo"))),
             "Print/Search did not remain on the right or native undo/redo toolbar actions were lost");
+        integrationRequire(bookmarkRight && copyRight, "Bookmark or current-PDF toolbar button missing");
+        for (auto* button : {bookmarkRight, copyRight, searchRight, printRight}) {
+            integrationRequire(button->iconSize()==readerBar->iconSize() &&
+                button->mapTo(readerBar,button->rect().center()).y()==
+                    printRight->mapTo(readerBar,printRight->rect().center()).y(),
+                "Right toolbar icons do not share the same vertical center");
+        }
         auto* eighth=host.findChild<QAction*>(QStringLiteral("LunaPinnedMarkerChoice8"));
         integrationRequire(eighth && eighth->isCheckable(), "Eighth marker pin/unpin action missing");
         QSettings settings;
@@ -1295,7 +1304,7 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             const bool pageMoved = integrationWait([&] { const auto pages = b->getProgramController()->getPdfWidget()->getDrawWidget()->getCurrentPages(); return std::find(pages.begin(), pages.end(), 1) != pages.end(); });
             result["commonPageInputDiagnostics"] = QJsonObject{{"text", pageInput->text()}, {"value", pageInput->value()}, {"minimum", pageInput->minimum()}, {"maximum", pageInput->maximum()}, {"suffix", pageInput->suffix()}, {"focused", pageInput->hasFocus()}, {"nativeValue", b->findChild<QSpinBox*>(QStringLiteral("pageNumberSpinBox"))->value()}};
             integrationRequire(pageMoved, "Common page input did not use the native Editor");
-            if (qEnvironmentVariableIsSet("LUNA_BOOKMARK_FIXTURE")) {
+            if (qEnvironmentVariableIntValue("LUNA_BOOKMARK_FIXTURE") == 1) {
                 auto* menu = host.findChild<QMenu*>(QStringLiteral("LunaReaderBookmarksMenu"));
                 auto* button = host.findChild<QToolButton*>(QStringLiteral("LunaReaderBookmarks"));
                 integrationRequire(menu && button && button->isEnabled() && !button->icon().isNull(),

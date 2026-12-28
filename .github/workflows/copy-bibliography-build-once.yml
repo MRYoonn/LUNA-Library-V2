@@ -1,13 +1,13 @@
-name: LUNA page bookmark verification and portable build
+name: LUNA current-folder PDF save and icon alignment verification
 on:
   push:
-    branches: [feat/reader-page-bookmarks]
+    branches: [fix/save-open-pdf-current-folder]
     paths: [.github/workflows/copy-bibliography-build-once.yml]
 permissions:
   contents: read
   actions: write
 concurrency:
-  group: luna-page-bookmark-validation
+  group: luna-save-open-reader-validation
   cancel-in-progress: false
 jobs:
   safe-source:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$REPO" = MRYoonn/LUNA-Library-V2
-          test "$BRANCH" = feat/reader-page-bookmarks
+          test "$BRANCH" = fix/save-open-pdf-current-folder
           test "$(gh api "repos/$REPO/branches/$BRANCH" --jq '.commit.sha')" = "$SOURCE_SHA"
           gh api -X POST "repos/$REPO/actions/workflows/build-windows.yml/dispatches" -f ref="$BRANCH"
-          echo "Full Windows build dispatched for exact audited source $SOURCE_SHA (PDF selection, highlight, and page bookmark regression; no release published)"
+          echo "Full Windows build dispatched for exact audited source $SOURCE_SHA (current-folder save, toolbar alignment, and reader regressions; no release published)"
 # Keep the existing trailing copy, find and print controls in their original order.

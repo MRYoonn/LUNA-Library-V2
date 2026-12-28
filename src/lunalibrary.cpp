@@ -1513,6 +1513,7 @@ public:
         auto* titleRow = new QHBoxLayout;
         titleRow->setObjectName(QStringLiteral("LunaPaperHeadingLayout"));
         titleRow->setSpacing(3);
+        titleRow->addStrut(41); // Match the navigation header's icon center.
         // Right-side controls stay visible when the title has to contract.
         titleRow->addWidget(title, 1);
         title->hide();
@@ -1549,13 +1550,14 @@ public:
         cardMode->setChecked(!compactPaperMode_);
         connect(listMode, &QToolButton::clicked, this, [this] { setPaperViewMode(true); });
         connect(cardMode, &QToolButton::clicked, this, [this] { setPaperViewMode(false); });
-        auto* addFile = new QPushButton(readerIcon(QStringLiteral("file-add")), QString(), heading);
-        addFile->setFixedSize(30, 30);
-        addFile->setObjectName(QStringLiteral("LunaPrimary"));
-        addFile->setMinimumHeight(28);
-        addFile->setAccessibleName(QStringLiteral("라이브러리에 PDF 파일 추가"));
-        addFile->setToolTip(QStringLiteral("현재 폴더에 복사합니다. 원본은 유지하며 같은 이름의 파일은 덮어쓰지 않습니다."));
-        titleRow->addWidget(addFile);
+        auto* addFile = new QToolButton(heading);
+        addFile->setObjectName(QStringLiteral("LunaSaveOpenPdfToFolder"));
+        addFile->setIcon(readerIcon(QStringLiteral("file-add")));
+        addFile->setIconSize(QSize(19,19));
+        addFile->setFixedSize(29,30);
+        addFile->setAccessibleName(QStringLiteral("열린 PDF를 현재 폴더에 저장"));
+        addFile->setToolTip(QStringLiteral("열린 PDF를 현재 라이브러리 폴더에 저장 · 원본 유지"));
+        titleRow->addWidget(addFile, 0, Qt::AlignVCenter);
         query_ = new QLineEdit(heading);
         query_->setObjectName(QStringLiteral("LunaGlobalSearch"));
         query_->setPlaceholderText(QStringLiteral("파일명 검색…  Ctrl+K"));
@@ -1659,7 +1661,14 @@ public:
             const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("논문 폴더 선택"), root_);
             if (!path.isEmpty()) selectRoot(path);
         });
-        connect(addFile, &QPushButton::clicked, this, [this] { importPdfs(); });
+        connect(addFile, &QToolButton::clicked, this, [this, addFile] {
+            if (!viewer_) return;
+            const QString copied = copyOpenReaderToSelectedFolder(*viewer_);
+            if (!copied.isEmpty())
+                QToolTip::showText(addFile->mapToGlobal(addFile->rect().bottomLeft()),
+                    QStringLiteral("현재 폴더에 저장 완료 · Ctrl+Z로 취소\n%1").arg(copied),
+                    addFile, addFile->rect(), 4000);
+        });
         connect(addFolder, &QToolButton::clicked, this, [this] { createFolder(); });
         documentTitleConnection_ = connect(viewer_, &QWidget::windowTitleChanged, this, [this] {
             QTimer::singleShot(0, this, [this] { rememberOpenedDocument(); });
@@ -4298,7 +4307,7 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
         button->setDefaultAction(action);
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
         button->setIconSize(QSize(18, 18));
-        button->setFixedSize(29, 29);
+        button->setFixedSize(29, 30);
         button->setAccessibleName(action->text() + QStringLiteral(" 접기 / 펼치기"));
         button->setToolTip(button->accessibleName());
         return button;
@@ -5410,11 +5419,13 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
             if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
                 if (auto* button = box->button(QMessageBox::Yes)) button->click();
         });
-        const QString copiedPath = luna::copyCurrentReaderPdfToSelectedFolder(window, window);
+        auto* folderSave = window.findChild<QToolButton*>(QStringLiteral("LunaSaveOpenPdfToFolder"));
+        if (!folderSave || !folderSave->isEnabled()) return fail("Current-folder save button unavailable");
+        folderSave->click();
+        const QString copiedPath = QDir(QDir(readerDestination.path()).canonicalPath()).filePath(pdf.fileName());
         const QString copiedThumbnail = SidecarStorage::thumbnail(
             copiedPath, QStringLiteral(".png"));
-        if (copiedPath != QDir(QDir(readerDestination.path()).canonicalPath()).filePath(pdf.fileName()) ||
-            !QFileInfo(copiedPath).isFile() || !QFileInfo(copiedThumbnail).isFile())
+        if (!QFileInfo(copiedPath).isFile() || !QFileInfo(copiedThumbnail).isFile())
             return fail("Reader current-PDF copy button failed to create PDF and thumbnail");
         QFile sourcePdf(path), targetPdf(copiedPath), sourceThumb(thumbnail), targetThumb(copiedThumbnail);
         if (!sourcePdf.open(QIODevice::ReadOnly) || !targetPdf.open(QIODevice::ReadOnly) ||

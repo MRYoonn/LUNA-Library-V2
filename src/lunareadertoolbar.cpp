@@ -1447,11 +1447,16 @@ public:
         connect(bookmarkMenu_, &QMenu::aboutToShow, this, [this] { populateBookmarks(); });
         bookmarkButton_->setAutoRaise(true);
         bookmarkButton_->setFixedSize(32,33);
-        rightLayout->addWidget(bookmarkButton_);
+        bookmarkButton_->setIconSize(bar_->iconSize());
+        // InstantPopup still opens the list. Hide the offset native chevron
+        // so the bookmark icon shares the center line of the neighboring buttons.
+        bookmarkButton_->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; width: 0px; }"));
+        rightLayout->addWidget(bookmarkButton_, 0, Qt::AlignVCenter);
         for (auto* button : {copyButton_,searchButton_,printButton_}) {
             button->setAutoRaise(true);
             button->setFixedSize(32,33);
-            rightLayout->addWidget(button);
+            button->setIconSize(bar_->iconSize());
+            rightLayout->addWidget(button, 0, Qt::AlignVCenter);
         }
         connect(copyButton_, &QToolButton::clicked, this, [this] {
             if (!editor_) return;

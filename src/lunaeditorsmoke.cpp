@@ -391,6 +391,32 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
         qAbs(proxy->getZoom() - 2.0) < 0.001 && proxy->getPageLayout() == pdf::PageLayout::OneColumn &&
         vertical->isVisible() && vertical->maximum() > vertical->minimum() && vertical->pageStep() > 0; }))
         return fail("Reopened PDF did not settle into enabled continuous 200% reading view");
+    checkpoint("Reader phase: internal PDF TOC links in default text-selection mode");
+    for (const QPointF linkPoint : {QPointF(62, 197), QPointF(147, 197)}) {
+        proxy->goToPage(0);
+        vertical->setValue(vertical->minimum());
+        QCoreApplication::processEvents();
+        const auto view = proxy->getSnapshot();
+        const auto* firstPage = view.getPageSnapshot(0);
+        if (!firstPage) return fail("TOC test could not see the first PDF page");
+        const QPoint start = firstPage->pageToDeviceMatrix.map(linkPoint).toPoint();
+        const QPoint outside = firstPage->pageToDeviceMatrix.map(linkPoint - QPointF(0, 30)).toPoint();
+        if (!widget->rect().contains(start) || !widget->rect().contains(outside))
+            return fail("TOC link fixture is outside the visible reader");
+        const int before = vertical->value();
+        mouse(widget, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        mouse(widget, QEvent::MouseMove, outside, Qt::NoButton, Qt::LeftButton);
+        mouse(widget, QEvent::MouseButtonRelease, outside, Qt::LeftButton, Qt::NoButton);
+        QCoreApplication::processEvents();
+        if (vertical->value() != before) return fail("Dragging from a TOC link navigated instead of dragging");
+        mouse(widget, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        mouse(widget, QEvent::MouseButtonRelease, start, Qt::LeftButton, Qt::NoButton);
+        if (!waitFor([&] {
+            const auto target = proxy->getSnapshot();
+            return vertical->value() > before && target.getPageSnapshot(1) != nullptr;
+        })) return fail("Plain click on the direct or named PDF TOC link did not navigate");
+    }
+    proxy->goToPage(0);
     checkpoint("Reader phase: vertical middle-click autoscroll");
     // Middle-click should use the LUNA up/down marker, not PDF4QT's
     // four-direction hand-pan. Escape must cancel without altering PDF data.

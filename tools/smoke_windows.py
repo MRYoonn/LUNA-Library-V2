@@ -14,7 +14,7 @@ import json
 import time
 
 
-def synthetic_pdf(page_count: int = 1, *, bibliography_author: str | None = None) -> bytes:
+def synthetic_pdf(page_count: int = 1, *, bibliography_author: str | None = None, toc_links: bool = False) -> bytes:
     """Public synthetic text with a valid cross-reference table (one to three pages)."""
     if page_count not in (1, 2, 3):
         raise ValueError("Synthetic fixture supports one to three pages")
@@ -58,6 +58,17 @@ def synthetic_pdf(page_count: int = 1, *, bibliography_author: str | None = None
             b"/Resources << /Font << /F1 4 0 R >> >> /Contents 9 0 R >>",
             b"<< /Length " + str(len(third)).encode() + b" >>\nstream\n" + third + b"endstream",
         ])
+    if toc_links:
+        if page_count < 2:
+            raise ValueError("TOC fixture requires a target page")
+        direct = len(objects) + 1
+        named = direct + 1
+        objects[2] = objects[2][:-2] + f"/Annots [{direct} 0 R {named} 0 R] >>".encode()
+        objects[0] = objects[0][:-2] + b"/Names << /Dests << /Names [(chapter-two) [6 0 R /XYZ null 220 null]] >> >> >>"
+        objects += [
+            b"<< /Type /Annot /Subtype /Link /Rect [40 190 107 205] /Border [0 0 0] /Dest [6 0 R /XYZ null 220 null] >>",
+            b"<< /Type /Annot /Subtype /Link /Rect [122 190 195 205] /Border [0 0 0] /A << /S /GoTo /D (chapter-two) >> >>",
+        ]
     info_reference = 0
     if bibliography_author:
         objects.append(b"<< /Author (Hao Fang) >>")
@@ -100,7 +111,7 @@ def run(package: Path, screenshots_directory: Path | None = None,
         (library / "Synthetic examples").mkdir()
         pdf = library / "synthetic.pdf"
         report = folder / "result.txt"
-        pdf.write_bytes(synthetic_pdf(2))
+        pdf.write_bytes(synthetic_pdf(2, toc_links=True))
         subprocess.run([str(executable), "--version"], cwd=folder, env=child_env,
                        check=True, timeout=20)
         # Capture stderr/stdout from the very first GUI instruction, even
@@ -190,7 +201,7 @@ def run(package: Path, screenshots_directory: Path | None = None,
         marker = b"LUNA_SMOKE_LAYOUT_OK\n" if layout_only else b"LUNA_SMOKE_EDITOR_ROUNDTRIP_OK\n"
         if not report.is_file() or report.read_bytes() != marker:
             raise RuntimeError("Native window/PDF-load success marker missing")
-        if pdf.read_bytes() != synthetic_pdf(2):
+        if pdf.read_bytes() != synthetic_pdf(2, toc_links=True):
             raise RuntimeError("Native annotation test modified the original PDF")
         annotated = Path(str(report) + ".annotated.pdf")
         if not layout_only and (not annotated.is_file() or not annotated.read_bytes().startswith(b"%PDF-")):

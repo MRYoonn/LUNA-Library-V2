@@ -12,6 +12,7 @@
 #include "pdftextlayout.h"
 #include "pdfdocumentbuilder.h"
 #include "pdfdocument.h"
+#include "pdfaction.h"
 
 #include <QAction>
 #include <QFile>
@@ -1198,10 +1199,52 @@ private:
         menu->popup(globalPos);
         return true;
     }
+    // In reading mode the selection tool can receive the click before the
+    // native annotation manager. Route only plain local GoTo clicks; keep
+    // the native press/release pair intact so selecting link text still works.
+    void followDocumentLink(QPoint from, QPoint to, pdf::PDFInteger pageIndex) {
+        auto* controller = window_.getProgramController();
+        auto* widget = controller->getPdfWidget();
+        auto* proxy = widget->getDrawWidgetProxy();
+        const auto* document = controller->getDocument();
+        if (!document || pageIndex < 0 || proxy->getPageUnderPoint(to, nullptr) != pageIndex) return;
+        const auto snapshot = proxy->getSnapshot();
+        const auto* page = snapshot.getPageSnapshot(pageIndex);
+        if (!page) return;
+        const auto& annotations = widget->getAnnotationManager()->getPageAnnotations(pageIndex).annotations;
+        for (auto it = annotations.rbegin(); it != annotations.rend(); ++it) {
+            const auto* link = dynamic_cast<const pdf::PDFLinkAnnotation*>(it->annotation.data());
+            if (!link) continue;
+            const auto region = page->pageToDeviceMatrix.map(link->getActivationRegion().getPath());
+            if (!region.contains(from) || !region.contains(to)) continue;
+            const auto* action = dynamic_cast<const pdf::PDFActionGoTo*>(link->getAction());
+            if (!action) return; // Do not run external, script, or chained PDF actions.
+            auto destination = action->getDestination();
+            if (destination.getDestinationType() == pdf::DestinationType::Named) {
+                const auto* named = document->getCatalog()->getNamedDestination(destination.getName());
+                if (!named) return;
+                destination = *named;
+            }
+            if (destination.getDestinationType() == pdf::DestinationType::Invalid ||
+                destination.getDestinationType() == pdf::DestinationType::Named) return;
+            QTimer::singleShot(0, this, [this, document, destination] {
+                auto* active = window_.getProgramController();
+                if (active->getDocument() == document && draw_->isVisible())
+                    active->getPdfWidget()->getDrawWidgetProxy()->goToDestination(destination);
+            });
+            return;
+        }
+    }
     bool eventFilter(QObject* object, QEvent* event) override {
         // Handle only the PDF draw widget; never steal mouse/key events
         // globally from the native tab shell, toolbar, menus or QDialogs.
         if (object != draw_) return false;
+        if (event->type() == QEvent::MouseMove && selectionPage_ >= 0) {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->buttons().testFlag(Qt::LeftButton) &&
+                (mouse->pos() - press_).manhattanLength() >= QApplication::startDragDistance())
+                selectionCrossedDragThreshold_ = true;
+        }
         if (autoscrollActive_) {
             if (event->type() == QEvent::KeyPress &&
                 static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
@@ -1303,6 +1346,7 @@ private:
             if (target_.isValid()) return true;
             if (!deleting_ && checked("actionSelectText")) {
                 auto* proxy = window_.getProgramController()->getPdfWidget()->getDrawWidgetProxy();
+                selectionCrossedDragThreshold_ = false;
                 selectionPage_ = proxy->getPageUnderPoint(press_, &selectionStart_);
             }
             return false;
@@ -1315,7 +1359,13 @@ private:
             if (mouse->button() != Qt::LeftButton) return false;
             const bool good = (mouse->pos() - press_).manhattanLength() >= QApplication::startDragDistance() &&
                 proxy->getPageUnderPoint(mouse->pos(), &end) == selectionPage_;
-            if (!good) clearPendingSelection();
+            if (!good) {
+                if (!highlightArmed_ && !eraserArmed_ && !selectionCrossedDragThreshold_ &&
+                    mouse->modifiers() == Qt::NoModifier &&
+                    (mouse->pos() - press_).manhattanLength() < QApplication::startDragDistance())
+                    followDocumentLink(press_, mouse->pos(), selectionPage_);
+                clearPendingSelection();
+            }
             else {
                 // Remember the dragged native range. Do NOT modify the PDF on
                 // mouse release. The subsequent highlighter/eraser click
@@ -1373,6 +1423,7 @@ private:
     QTransform boxPageToDevice_;
     QPoint boxStart_;
     int boxHandle_ = 0;
+    bool selectionCrossedDragThreshold_ = false;
     bool highlightArmed_ = false;
     bool eraserArmed_ = false;
     QString lastDocumentSource_;

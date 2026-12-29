@@ -569,10 +569,10 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                     if (!glyph.character.isSpace()) clipEvidence += glyph.character;
             }
         }
-        if (!clipEvidence.contains(QStringLiteral("VISIBLEFORM")) ||
+        if (!clipEvidence.contains(QStringLiteral("Secondsyntheticpage")) ||
             clipEvidence.contains(QStringLiteral("HIDDENCROP")) ||
             clipEvidence.contains(QStringLiteral("HIDDENSPAN")) ||
-            !clipEvidence.contains(QStringLiteral("Secondsyntheticpage")))
+            !clipEvidence.contains(QStringLiteral("Lefttailtext")))
             return fail("Selectable text escaped the nested PDF crop or the host clip was not restored");
         const auto flows = pdf::PDFTextFlow::createTextFlows(layout, pdf::PDFTextFlow::RemoveSoftHyphen, 1);
         const QString copied = flows.empty() ? QString() : flows.front().getText();

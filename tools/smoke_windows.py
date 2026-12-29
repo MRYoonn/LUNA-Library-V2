@@ -76,18 +76,21 @@ def synthetic_pdf(page_count: int = 1, *, bibliography_author: str | None = None
         inner = outer + 1
         objects[5] = objects[5].replace(b"/Font << /F1 4 0 R >>",
             b"/Font << /F1 4 0 R >> /XObject << /Crop " + str(outer).encode() + b" 0 R >>")
-        old_second = second
-        second = b"q /Crop Do Q\n" + old_second
+        # Move the existing heading into the cropped Form without adding a
+        # visible row or changing the legacy two-column selection geometry.
+        heading = b"BT /F1 18 Tf 40 160 Td (Second synthetic page) Tj ET\n"
+        if not second.startswith(heading):
+            raise AssertionError("Unexpected legacy selection fixture heading")
+        second = b"q /Crop Do Q\n" + second[len(heading):]
         objects[6] = b"<< /Length " + str(len(second)).encode() + b" >>\nstream\n" + second + b"endstream"
         def form(bbox, resources, commands):
             return (b"<< /Type /XObject /Subtype /Form /BBox " + bbox + b" /Resources " + resources +
                     b" /Length " + str(len(commands)).encode() + b" >>\nstream\n" + commands + b"endstream")
         objects += [
-            form(b"[20 185 180 220]", b"<< /XObject << /Full " + str(inner).encode() + b" 0 R >> >>",
+            form(b"[20 145 285 190]", b"<< /XObject << /Full " + str(inner).encode() + b" 0 R >> >>",
                  b"/Full Do\n"),
             form(b"[0 0 300 220]", b"<< /Font << /F1 4 0 R >> >>",
-                 b"BT /F1 10 Tf 40 202 Td (VISIBLEFORM) Tj ET\n"
-                 b"BT /F1 12 Tf 46 121 Td (HIDDENCROP) Tj ET\n"
+                 heading + b"BT /F1 12 Tf 46 121 Td (HIDDENCROP) Tj ET\n"
                  b"BT /F1 12 Tf 130 98 Td (HIDDENSPAN) Tj ET\n"),
         ]
     info_reference = 0

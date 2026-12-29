@@ -1115,6 +1115,18 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                     listMode->mapTo(&host,listMode->rect().center()).y(), "First-open paper-header icon is off center");
             }
         }
+        auto* selectLeft=readerBar->widgetForAction(a->findChild<QAction*>(QStringLiteral("actionSelectText")));
+        auto* noteLeft=readerBar->widgetForAction(a->findChild<QAction*>(QStringLiteral("LunaFreeTextBox")));
+        integrationRequire(selectLeft && noteLeft, "Left reader icon spacing references are missing");
+        const auto centerX=[&](QWidget* button) {
+            return button->mapTo(readerBar,button->rect().center()).x();
+        };
+        const int leftPitch=centerX(noteLeft)-centerX(selectLeft);
+        QToolButton* trailing[] = {bookmarkRight,copyRight,searchRight,printRight};
+        integrationRequire(leftPitch >= 36 && leftPitch <= 56, "Unexpected left toolbar icon pitch");
+        for (int i=1; i<4; ++i)
+            integrationRequire(qAbs(centerX(trailing[i])-centerX(trailing[i-1])-leftPitch)<=1,
+                "Right toolbar icons are not spaced like the left toolbar icons");
         result["firstOpenToolbarIconCenters"] = true;
         auto* eighth=host.findChild<QAction*>(QStringLiteral("LunaPinnedMarkerChoice8"));
         integrationRequire(eighth && eighth->isCheckable(), "Eighth marker pin/unpin action missing");

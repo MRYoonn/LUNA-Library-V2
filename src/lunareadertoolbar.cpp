@@ -1710,6 +1710,21 @@ public:
         rightGroup_->ensurePolished();
         rightGroup_->layout()->activate();
         bar_->show();
+        bar_->layout()->activate();
+        // Match the spacing of the regular tools at the left, rather than
+        // letting the trailing action group pack its glyphs more tightly.
+        auto* selection = bar_->widgetForAction(nativeAction(*editor_,"actionSelectText"));
+        auto* note = bar_->widgetForAction(nativeAction(*editor_,"LunaFreeTextBox"));
+        constexpr int fallbackPitch = 42;
+        int pitch = fallbackPitch;
+        if (selection && note && selection->isVisible() && note->isVisible()) {
+            const int measured = note->geometry().center().x() - selection->geometry().center().x();
+            if (measured >= 36 && measured <= 56) pitch = measured;
+        }
+        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_})
+            button->setFixedWidth(pitch - rightGroup_->layout()->spacing());
+        rightGroup_->layout()->activate();
+        bar_->layout()->activate();
         synchronize();
     }
     void unbind() {

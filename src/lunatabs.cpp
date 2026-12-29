@@ -2320,8 +2320,10 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                 // single real key after the same editor becomes closable
                 // again, preserving the production guard against busy close.
                 integrationRequire(integrationWait([&] {
-                    return expected && host.current() == expected && ready(expected) &&
-                           !expected->getProgramController()->getIsBusy();
+                    return expected && host.current() == expected &&
+                           (host.documentCount() == 0
+                                ? !expected->getProgramController()->getDocument()
+                                : ready(expected) && !expected->getProgramController()->getIsBusy());
                 }, 4000), "Reader did not become closable after focus-mode activation");
             }
             else if (focusKind == 1) {

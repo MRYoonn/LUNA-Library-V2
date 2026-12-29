@@ -1734,9 +1734,9 @@ private:
         }
         auto* layout = rightGroup_->layout();
         const int width = pitch - layout->spacing();
-        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_}) {
-            if (button->minimumWidth() != width) button->setFixedWidth(width);
-        }
+        if (bookmarkButton_->minimumWidth() == width) return;
+        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_})
+            button->setFixedWidth(width);
         rightGroup_->updateGeometry();
         bar_->layout()->invalidate();
         bar_->layout()->activate();

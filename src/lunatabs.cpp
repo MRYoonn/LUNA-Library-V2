@@ -2098,12 +2098,29 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                     QListWidgetItem* item=nullptr;
                     auto* widget=integrationList(host,path,&item);
                     if(!widget||!item||!widget->isVisible())return false;
-                    widget->scrollToItem(item);
-                    QCoreApplication::processEvents();
-                    widget=integrationList(host,path,&item);
-                    if(!widget||!item)return false;
-                    const QPoint point=widget->visualItemRect(item).center();
-                    if(!widget->viewport()->rect().contains(point))return false;
+                    widget->scrollToItem(item,QAbstractItemView::PositionAtCenter);
+                    QRect previous;
+                    QElapsedTimer stable;
+                    stable.start();
+                    QPoint point;
+                    const bool targetReady=integrationWait([&] {
+                        widget=integrationList(host,path,&item);
+                        if(!widget||!item||item->isHidden()||!widget->isVisible()) {
+                            previous={};stable.restart();return false;
+                        }
+                        const QRect local=widget->visualItemRect(item);
+                        point=local.center();
+                        auto* viewport=widget->viewport();
+                        const QRect global(viewport->mapToGlobal(local.topLeft()),local.size());
+                        if(global!=previous) { previous=global;stable.restart(); }
+                        return stable.elapsed()>=150 && viewport->rect().contains(point) &&
+                            widget->itemAt(point)==item &&
+                            QApplication::widgetAt(viewport->mapToGlobal(point))==viewport;
+                    });
+                    if(!targetReady) {
+                        qWarning("Translation menu target did not settle: %s", qPrintable(actionName));
+                        return false;
+                    }
                     bool chosen=false,selected=!picker;
                     QTimer timer;
                     QObject::connect(&timer,&QTimer::timeout,&host,[&] {
@@ -2133,6 +2150,8 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                     result["nativeTranslationMenu"]=QJsonObject{
                         {"clickQueued",clicked},{"actionChosen",chosen},{"fileSelected",selected}};
                     if(!completed) {
+                        qWarning("Translation menu %s: native click=%d, action=%d, file=%d",
+                                 qPrintable(actionName),clicked,chosen,selected);
                         if(auto* d=qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))d->reject();
                         if(auto* m=qobject_cast<QMenu*>(QApplication::activePopupWidget()))m->close();
                     }

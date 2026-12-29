@@ -1,0 +1,101 @@
+name: Publish verified LUNA v320 context-only memo entry
+on:
+  push:
+    branches: [release/v0.9.0.320-memo-context-only]
+    paths: [.github/workflows/v320-memo-context-only-release-once.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: luna-v320-release-once
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MRYoonn/LUNA-Library-V2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 'c696627bbb0df10bddf4ea6d39eadce8eca3d58d'
+      BUILD_RUN: '52509956328'
+      TAG: 'v0.9.0.320'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify approved exact source and passing Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = MRYoonn/LUNA-Library-V2
+          test "$GITHUB_REF_NAME" = release/v0.9.0.320-memo-context-only
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = .github/workflows/v320-memo-context-only-release-once.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.head_sha + ":" + .conclusion + ":" + .path')" = "$SOURCE_SHA:success:.github/workflows/build-windows.yml"
+          native="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" --jq '.jobs[].steps[]? | select(.name == "Native annotated text selection and clipboard round trip") | .conclusion')"
+          test "$native" = success
+          tabs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs?per_page=100" --jq '.jobs[].steps[]? | select(.name == "Production native tabs, library and fresh-process memo restoration") | .conclusion')"
+          test "$tabs" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v0.9.0.319
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refuse to overwrite"
+            exit 1
+          fi
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+      - name: Verify native translation evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name LUNA-UI-Synthetic --dir synthetic
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          files = list(Path('synthetic').rglob('integrated/summary.json'))
+          assert len(files) == 1
+          report = json.loads(files[0].read_text(encoding='utf-8'))
+          assert report['accepted'] is True and len(report['runs']) == 3
+          for group in report['runs']:
+              edited = [r for r in group['runs'] if r['processPhase'] == 'edit']
+              assert len(edited) == 1 and edited[0]['nativeTranslationAddOpenUnlink'] is True
+              assert edited[0]['firstOpenToolbarIconCenters'] is True
+          PY
+      - name: Assemble exact CI artifact and verify updater hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name LUNA-Windows-Portable --dir portable
+          python -B -m tools.prepare_release --portable portable --destination dist --tag "$TAG" --source-run "$BUILD_RUN" --commit "$SOURCE_SHA"
+          cd dist
+          sha256sum LUNA-Windows-Portable.zip LUNA-Release.json > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          python - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          m=json.loads(Path('LUNA-Release.json').read_text())
+          assert m['schema']==2 and m['tag']==os.environ['TAG']
+          assert m['source_run']==int(os.environ['BUILD_RUN']) and m['commit']==os.environ['SOURCE_SHA']
+          assert hashlib.sha256(Path(m['zip']).read_bytes()).hexdigest()==m['sha256']
+          with zipfile.ZipFile(m['zip']) as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==sorted(f['path'] for f in m['files'])
+              assert json.loads(z.read('build-info.json'))['version']==m['tag']
+              for f in m['files']:
+                  data=z.read(f['path'])
+                  assert len(data)==f['size'] and hashlib.sha256(data).hexdigest()==f['sha256']
+          PY
+      - name: Stage draft with verified assets and publish stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          카드와 목록에서 빈 메모 표시를 숨겼습니다. 논문을 우클릭한 뒤 메모 추가를 선택하면 입력창이 열립니다. 저장된 메모는 그대로 표시됩니다.
+          Windows 검증: https://github.com/MRYoonn/LUNA-Library-V2/actions/runs/52509956328
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "LUNA Library v0.9.0.320 - 빈 메모 표시 숨김" --notes-file release-notes.md --draft
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/LUNA-Windows-Portable.zip dist/LUNA-Release.json dist/SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name]|sort|join(",")')" = LUNA-Release.json,LUNA-Windows-Portable.zip,SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease]|join(":")')" = true:false
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName,assets

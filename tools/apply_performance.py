@@ -17,6 +17,8 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     if __package__:
         from .patch_script_text_layout import (
             PINNED_BLOB_SHA1, INTRO, HELPER, BEFORE_LINE, AFTER_LINE,
+            BEFORE_SCRIPT_SETUP, AFTER_SCRIPT_SETUP, BEFORE_SCRIPT_ATTACH, AFTER_SCRIPT_ATTACH,
+            BEFORE_ROW_FRAGMENTS, AFTER_ROW_FRAGMENTS,
             BEFORE_SPACE, AFTER_SPACE, MARKER, BEFORE_HORIZONTAL_BLOCK,
             AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER,
             BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER, BEFORE_READING_RANGE, AFTER_READING_RANGE, BEFORE_COPY_RANGE, AFTER_COPY_RANGE,
@@ -24,6 +26,8 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     else:
         from patch_script_text_layout import (
             PINNED_BLOB_SHA1, INTRO, HELPER, BEFORE_LINE, AFTER_LINE,
+            BEFORE_SCRIPT_SETUP, AFTER_SCRIPT_SETUP, BEFORE_SCRIPT_ATTACH, AFTER_SCRIPT_ATTACH,
+            BEFORE_ROW_FRAGMENTS, AFTER_ROW_FRAGMENTS,
             BEFORE_SPACE, AFTER_SPACE, MARKER, BEFORE_HORIZONTAL_BLOCK,
             AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER,
             BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER, BEFORE_READING_RANGE, AFTER_READING_RANGE, BEFORE_COPY_RANGE, AFTER_COPY_RANGE,
@@ -42,7 +46,8 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     source = normalized.decode('utf-8')
     if source.count(MARKER) != 1:
         raise ValueError('Unrecognized pinned PDFTextLayout source; refuse selection display patch')
-    for exact in (HELPER, AFTER_LINE, AFTER_SPACE, AFTER_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_ORDER,
+    for exact in (HELPER, AFTER_LINE, AFTER_SCRIPT_SETUP, AFTER_SCRIPT_ATTACH, AFTER_ROW_FRAGMENTS,
+                  AFTER_SPACE, AFTER_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_ORDER,
                   AFTER_COLUMN_ORDER, AFTER_READING_RANGE, AFTER_COPY_RANGE):
         if source.count(exact) != 1:
             raise ValueError('Unexpected script-patched PDFTextLayout modifications')
@@ -55,6 +60,9 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     ).replace(
         AFTER_COPY_RANGE, BEFORE_COPY_RANGE, 1
     )
+    upstream = upstream.replace(AFTER_SCRIPT_SETUP, BEFORE_SCRIPT_SETUP, 1).replace(
+        AFTER_SCRIPT_ATTACH, BEFORE_SCRIPT_ATTACH, 1
+    ).replace(AFTER_ROW_FRAGMENTS, BEFORE_ROW_FRAGMENTS, 1)
     if upstream.count(INTRO) != 1 or git_blob_sha(upstream.encode('utf-8')) != PINNED_BLOB_SHA1:
         raise ValueError('Script-patched PDFTextLayout does not reverse to pinned upstream')
     return source

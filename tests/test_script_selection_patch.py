@@ -55,7 +55,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         # while leaving the actual pinned Git SHA check enabled in production.
         original = (
             patch.INTRO + "\n" +
-            patch.BEFORE_LINE + "\n" +
+            patch.BEFORE_SCRIPT_SETUP + "\n" + patch.BEFORE_LINE + "\n" +
+            patch.BEFORE_SCRIPT_ATTACH + "\n" + patch.BEFORE_ROW_FRAGMENTS + "\n" +
             patch.BEFORE_SPACE + "\n" +
             patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER + "\n" +
             patch.BEFORE_COLUMN_ORDER + "\n" +
@@ -70,7 +71,11 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             self.assertIn("const bool nativeSameLine", result)
             self.assertIn("!strictSelection && selectLunaReadingRange", result)
             self.assertIn("candidate.base()", result)
-            self.assertIn("nativeSameLine || isLunaInlineScript", result)
+            self.assertIn("nativeSameLine || isLunaAdjacentBodyRun", result)
+            self.assertIn("inlineScript && !nativeSameLine", result)
+            self.assertIn("bestScriptBaseline.find", result)
+            self.assertIn("qAbs(characters[edge.base].position.y() - best.y)", result)
+            self.assertIn("support.size() >= 2", result)
             self.assertIn("!isLunaInlineScript(previousCharacter, currentCharacter)", result)
             self.assertIn("xMin < xMax && yMin == yMax", result)
             self.assertIn("horizontalDragHitsBlock || (itLineA == itLineB", result)
@@ -103,7 +108,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         # Build #194 failed because the performance gate required the
         # pristine blob AFTER the independently verified script patch ran.
         original = (
-            patch.INTRO + "\n" + patch.BEFORE_LINE + "\n" +
+            patch.INTRO + "\n" + patch.BEFORE_SCRIPT_SETUP + "\n" + patch.BEFORE_LINE + "\n" +
+            patch.BEFORE_SCRIPT_ATTACH + "\n" + patch.BEFORE_ROW_FRAGMENTS + "\n" +
             patch.BEFORE_SPACE + "\n" +
             patch.BEFORE_HORIZONTAL_BLOCK + "\n" + patch.BEFORE_HORIZONTAL_ORDER + "\n" +
             patch.BEFORE_COLUMN_ORDER + "\n" +

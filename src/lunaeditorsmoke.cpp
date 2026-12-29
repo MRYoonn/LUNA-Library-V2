@@ -601,6 +601,72 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
                 return fail("A real cross-column endpoint did not preserve reading order");
         }
     }
+    checkpoint("Reader phase: citation baselines and justified row fragments");
+    {
+        const auto line = [](pdf::PDFTextLayout& layout, qreal x, qreal y, const QString& text,
+                             qreal size=10, qreal advance=5, qreal rise=.75, qreal descent=.20,
+                             qreal narrowFrom=1e6, qreal narrowTo=1e6) {
+            for (const QChar ch : text) {
+                QPainterPath path;
+                path.addRect(QRectF(0, -size*descent, advance*.87, size*(rise+descent)));
+                const pdf::PDFGlyphOutline outline(path);
+                pdf::PDFTextCharacterInfo glyph;
+                glyph.character=ch; glyph.outline=&outline; glyph.fontSize=size;
+                glyph.advance=(narrowFrom<x && x<narrowTo) ? 1.3 : advance;
+                glyph.matrix.translate(x,-y);
+                layout.addCharacter(glyph);
+                x+=advance;
+            }
+        };
+        const auto copy = [](pdf::PDFTextLayout& layout, QPointF first, QPointF last) {
+            const auto range = layout.createTextSelection(0,first,last);
+            return layout.getTextFromSelection(range,0).simplified();
+        };
+        pdf::PDFTextLayout citations;
+        line(citations,45,45,QStringLiteral("UPPER LINE with ordinary body paragraph across"));
+        line(citations,45,56.6,QStringLiteral("LOWER LINE before citation"));
+        line(citations,175,52.1,QStringLiteral("7"),6.666,3.75);
+        line(citations,185,56.6,QStringLiteral("tail stays on lower row"));
+        line(citations,45,68.2,QStringLiteral("THIRD LINE with ordinary body paragraph across"));
+        for (qreal y : {45.,56.6,68.2}) line(citations,365,y,QStringLiteral("OTHER COLUMN has regular body paragraph across"));
+        citations.perform();
+        const QPointF a(44,-45), b(274,-68);
+        const auto selected=copy(citations,a,b);
+        if (selected != QStringLiteral("UPPER LINE with ordinary body paragraph across LOWER LINE before citation7 tail stays on lower row THIRD LINE with ordinary body paragraph across") ||
+            selected != copy(citations,b,a) ||
+            copy(citations,{44,-45},{276,-45}) != QStringLiteral("UPPER LINE with ordinary body paragraph across"))
+            return fail("Raised citation welded neighboring body baselines");
+        pdf::PDFTextLayout justified;
+        for (qreal y : {45.,73.})
+            line(justified,45,y,QStringLiteral("REGULAR full length row with paragraph wording across"));
+        const QString middle=QStringLiteral("MIDDLE fragment left");
+        const qreal offset=45+(middle.size()-1)*5+4.35+7.8;
+        line(justified,45,59,middle,10,5,.45,.35,137,167);
+        line(justified,offset,59,QStringLiteral("RIGHTSIDE continues here"),10,5,.8,.25,137,167);
+        for (qreal y : {45.,59.,73.}) line(justified,365,y,QStringLiteral("OTHER COLUMN regular paragraph"));
+        justified.perform();
+        const QString justifiedText=copy(justified,{44,-45},{235,-73});
+        if (!justifiedText.contains(QStringLiteral("MIDDLE fragment left RIGHTSIDE continues here")) ||
+            justifiedText.contains(QStringLiteral("OTHER COLUMN")) ||
+            justifiedText!=copy(justified,{235,-73},{44,-45}))
+            return fail("A justified same-baseline tail was copied out of row order");
+        // The identical 7.8pt gap is a gutter here, not a word space.
+        // Every row stops before the gap, so no spanning support exists.
+        pdf::PDFTextLayout narrow;
+        const qreal boundary=45+(QStringLiteral("LEFT COLUMN 1 abcdefghijklmnopqrstuvw").size()-1)*5+4.35;
+        const qreal next=boundary+7.8;
+        for(int i=0;i<4;++i) {
+            const qreal y=45+14*i;
+            line(narrow,45,y,QStringLiteral("LEFT COLUMN %1 abcdefghijklmnopqrstuvw").arg(i+1),10,5,.75,.20,boundary-30,next+30);
+            line(narrow,next,y,QStringLiteral("RIGHT COLUMN %1 abcdefghijklmnopqrstuv").arg(i+1),10,5,.75,.20,boundary-30,next+30);
+        }
+        narrow.perform();
+        const auto tight=copy(narrow,{44,-45},{210,-87});
+        if (!tight.contains(QStringLiteral("LEFT COLUMN 4")) ||
+            tight.contains(QStringLiteral("RIGHT COLUMN")) ||
+            tight!=copy(narrow,{210,-87},{44,-45}))
+            return fail("Same-baseline fragment recovery crossed a real narrow gutter");
+    }
     checkpoint("Reader phase: inline superscript/subscript native selection and copy order");
     // Page 2 contains independently typeset raised (sp3) and lowered (CF3)
     // PDF glyph runs. Ctrl+C must not move '3' to another paragraph.

@@ -103,8 +103,130 @@ AFTER_LINE = r'''            const bool nativeSameLine =
             // Adjacent raised/lowered glyphs may be a separate PDF text run.
             // Join them into the same logical line before sorting by X. This
             // preserves Ctrl+C order and the selection/highlighter geometry.
-            if (nativeSameLine || isLunaInlineScript(characters[i], characters[info.index]) ||
-                isLunaAdjacentBodyRun(characters[i], characters[info.index]))
+            const bool inlineScript = isLunaInlineScript(characters[i], characters[info.index]);
+            if (inlineScript && !nativeSameLine)
+            {
+                const bool firstSmall = characters[i].fontSize < characters[info.index].fontSize;
+                scriptEdges.push_back({firstSmall ? i : info.index, firstSmall ? info.index : i});
+            }
+            if (nativeSameLine || isLunaAdjacentBodyRun(characters[i], characters[info.index]))
+'''
+BEFORE_SCRIPT_SETUP = r'''    PDFUnionFindAlgorithm<size_t> textLinesUF(characterCount);
+'''
+AFTER_SCRIPT_SETUP = r'''    PDFUnionFindAlgorithm<size_t> textLinesUF(characterCount);
+    // Attach raised/lowered components only after normal line edges are known.
+    // A citation between two body baselines must never weld those two lines.
+    struct ScriptEdge { size_t small; size_t base; };
+    std::vector<ScriptEdge> scriptEdges;
+'''
+BEFORE_SCRIPT_ATTACH = r'''    std::map<size_t, TextCharacters> lineToCharactersMap;
+'''
+AFTER_SCRIPT_ATTACH = r'''    struct ScriptBest { qreal distance; qreal y; qreal font; };
+    std::map<size_t, ScriptBest> bestScriptBaseline;
+    std::vector<size_t> scriptRoots;
+    scriptRoots.reserve(scriptEdges.size());
+    std::map<size_t, qreal> nativeComponentFont;
+    for (size_t i = 0; i < characterCount; ++i)
+    {
+        const size_t root = textLinesUF.find(i);
+        nativeComponentFont[root] = qMax(nativeComponentFont[root], characters[i].fontSize);
+    }
+    for (const auto& edge : scriptEdges)
+    {
+        const size_t root = textLinesUF.find(edge.small);
+        scriptRoots.push_back(root);
+        const auto& small = characters[edge.small];
+        const auto& base = characters[edge.base];
+        if (nativeComponentFont[root] > 1.10 * small.fontSize ||
+            root == textLinesUF.find(edge.base)) continue;
+        const qreal distance = qAbs(small.position.y() - base.position.y());
+        const auto best = bestScriptBaseline.find(root);
+        if (best == bestScriptBaseline.end() || distance < best->second.distance)
+            bestScriptBaseline[root] = {distance, base.position.y(), base.fontSize};
+    }
+    for (size_t i = 0; i < scriptEdges.size(); ++i)
+    {
+        const auto& edge = scriptEdges[i];
+        const auto chosen = bestScriptBaseline.find(scriptRoots[i]);
+        if (chosen == bestScriptBaseline.end()) continue;
+        const auto& best = chosen->second;
+        if (nativeComponentFont[scriptRoots[i]] > 1.10 * characters[edge.small].fontSize) continue;
+        // Require the same body baseline on both sides of a script.
+        if (qAbs(characters[edge.base].position.y() - best.y) <= 0.10 * best.font)
+            textLinesUF.unify(edge.small, edge.base);
+    }
+    std::map<size_t, TextCharacters> lineToCharactersMap;
+'''
+BEFORE_ROW_FRAGMENTS = r'''    PDFTextLines lines;
+    lines.reserve(lineToCharactersMap.size());
+'''
+AFTER_ROW_FRAGMENTS = r'''    // A wide justified space after a citation can leave two components
+    // on the same body baseline. Join only if two nearby regular body
+    // rows independently cross this gap, rather than a persistent gutter.
+    if (lineToCharactersMap.size() <= 600)
+    {
+        struct Fragment { size_t root; qreal left, right, baseline, font; };
+        std::vector<Fragment> fragments;
+        for (const auto& item : lineToCharactersMap)
+        {
+            qreal largest = 0;
+            for (const auto& g : item.second)
+                if (!g.character.isSpace()) largest = qMax(largest, g.fontSize);
+            if (largest <= 0) continue;
+            std::vector<qreal> baselines;
+            qreal left = std::numeric_limits<qreal>::infinity(), right = -left;
+            for (const auto& g : item.second)
+            {
+                if (g.character.isSpace()) continue;
+                const auto b = g.boundingBox.boundingRect();
+                left = qMin(left, b.left()); right = qMax(right, b.right());
+                if (g.fontSize >= .90 * largest) baselines.push_back(g.position.y());
+            }
+            if (baselines.empty() || right <= left) continue;
+            std::sort(baselines.begin(), baselines.end());
+            fragments.push_back({item.first, left, right, baselines[baselines.size()/2], largest});
+        }
+        bool joined = false;
+        for (size_t i = 0; i < fragments.size(); ++i)
+            for (size_t j = i+1; j < fragments.size(); ++j)
+            {
+                const auto& x = fragments[i]; const auto& y = fragments[j];
+                const qreal font = qMin(x.font,y.font);
+                if (font <= 0 || qMax(x.font,y.font) > 1.15 * font ||
+                    qAbs(x.baseline-y.baseline) > .10*font) continue;
+                const qreal a = qMin(x.right,y.right), b = qMax(x.left,y.left);
+                if (b < a || b-a > .90*font) continue;
+                const qreal base = (x.baseline+y.baseline)*.5;
+                // A neighboring line must span and extend well beyond
+                // both edges. The two supports must be distinct rows.
+                std::vector<qreal> support;
+                for (const auto& z : fragments)
+                {
+                    const qreal dy = qAbs(z.baseline-base);
+                    if (dy < .65*font || dy > 2.60*font ||
+                        z.font < .9*font || z.font > 1.15*font ||
+                        z.left > a-1.5*font || z.right < b+1.5*font) continue;
+                    if (std::none_of(support.begin(),support.end(),[&](qreal prev) {
+                            return qAbs(prev-z.baseline) < .30*font; }))
+                        support.push_back(z.baseline);
+                    if (support.size() >= 2) break;
+                }
+                if (support.size() >= 2)
+                {
+                    textLinesUF.unify(x.root,y.root);
+                    joined = true;
+                }
+            }
+        if (joined)
+        {
+            lineToCharactersMap.clear();
+            for (size_t i = 0; i < characterCount; ++i)
+                lineToCharactersMap[textLinesUF.find(i)].push_back(characters[i]);
+        }
+    }
+
+    PDFTextLines lines;
+    lines.reserve(lineToCharactersMap.size());
 '''
 BEFORE_SPACE = r'''                    if (!previousCharacter.character.isSpace() && QLineF(previousCharacter.position, currentCharacter.position).length() > previousCharacter.advance * 1.2)
 '''
@@ -469,7 +591,10 @@ def patch_bytes(original: bytes) -> bytes:
     if MARKER in source:
         raise ValueError("Script selection patch is already present")
     source = replace_one(source, INTRO, HELPER + INTRO)
+    source = replace_one(source, BEFORE_SCRIPT_SETUP, AFTER_SCRIPT_SETUP)
     source = replace_one(source, BEFORE_LINE, AFTER_LINE)
+    source = replace_one(source, BEFORE_SCRIPT_ATTACH, AFTER_SCRIPT_ATTACH)
+    source = replace_one(source, BEFORE_ROW_FRAGMENTS, AFTER_ROW_FRAGMENTS)
     source = replace_one(source, BEFORE_SPACE, AFTER_SPACE)
     source = replace_one(source, BEFORE_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_BLOCK)
     source = replace_one(source, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER)

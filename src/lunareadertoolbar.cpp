@@ -113,6 +113,8 @@ class ReaderIcon final : public QIconEngine {
 public:
     explicit ReaderIcon(QString name) {
         star_ = name == QStringLiteral("star");
+        paperHeader_ = name == QStringLiteral("list-mode") || name == QStringLiteral("card-mode") ||
+                       name.startsWith(QStringLiteral("paper-"));
         const bool inlineMemo = name == QStringLiteral("memo-inline");
         if (inlineMemo) name = QStringLiteral("note");
         if (name == QStringLiteral("panel")) name = QStringLiteral("panel-close");
@@ -138,14 +140,14 @@ public:
         if (star_ && mode == QIcon::Selected) svg.replace("fill=\"none\"", "fill=\"currentColor\"");
         svg.replace("currentColor", mode == QIcon::Disabled ?
             QByteArray(tabClose_ ? "#7488A0" : star_ ? "#91A3BD" : "#9CAAC0") :
-            (state == QIcon::On || mode == QIcon::Selected ? QByteArray(star_ ? "#337ADA" : "#1C65BC") : ink_));
+            (!paperHeader_ && (state == QIcon::On || mode == QIcon::Selected) ? QByteArray(star_ ? "#337ADA" : "#1C65BC") : ink_));
         QSvgRenderer renderer(svg); renderer.setAspectRatioMode(Qt::KeepAspectRatio);
         const QRectF bounds = rect.width() > rect.height() ? QRectF(rect.left() + 2, rect.top(), rect.height(), rect.height()) : QRectF(rect);
         renderer.render(painter, bounds);
     }
 private:
     QByteArray svg_, ink_;
-    bool star_ = false, tabClose_ = false;
+    bool star_ = false, tabClose_ = false, paperHeader_ = false;
 };
 
 QAction* nativeAction(pdfviewer::PDFEditorMainWindow& window, const char* name) {

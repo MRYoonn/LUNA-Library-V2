@@ -1555,7 +1555,7 @@ public:
         connect(cardMode, &QToolButton::clicked, this, [this] { setPaperViewMode(false); });
         auto* addFile = new QToolButton(heading);
         addFile->setObjectName(QStringLiteral("LunaSaveOpenPdfToFolder"));
-        addFile->setIcon(readerIcon(QStringLiteral("file-add")));
+        addFile->setIcon(readerIcon(QStringLiteral("paper-file-add")));
         addFile->setIconSize(QSize(19,19));
         addFile->setFixedSize(29,30);
         addFile->setAccessibleName(QStringLiteral("열린 PDF를 현재 폴더에 저장"));
@@ -4103,7 +4103,7 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
     folders->setCheckable(true);
     folders->setChecked(true);
     QObject::connect(folders, &QAction::triggered, library, [library] { library->toggleNavigation(); });
-    auto* documents = controls->addAction(readerIcon(QStringLiteral("documents")), QStringLiteral("논문 목록"));
+    auto* documents = controls->addAction(readerIcon(QStringLiteral("paper-panel")), QStringLiteral("논문 목록"));
     documents->setObjectName(QStringLiteral("LunaToggleDocuments"));
     documents->setCheckable(true);
     documents->setChecked(true);
@@ -4170,7 +4170,8 @@ static void installLibraryBase(QMainWindow& window, pdfviewer::PDFEditorMainWind
             QStringLiteral("LunaNavigationCollapseButton")));
         auto* paperCollapse = panelButton(paperHeading->parentWidget(), documents,
             QStringLiteral("LunaDocumentsCollapseButton"));
-        paperCollapse->setFixedHeight(30);
+        paperCollapse->setFixedSize(29, 30);
+        paperCollapse->setIconSize(QSize(19, 19));
         paperHeading->addWidget(paperCollapse, 0, Qt::AlignVCenter);
     }
     // Restore controls live INSIDE the original two splitter slots, never
@@ -4826,6 +4827,17 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
         navFold->parentWidget() != navSlot || docsFold->parentWidget() != docsSlot ||
         navSlot->x() >= docsSlot->x())
         return fail("Independent folding controls not anchored to original panel slots");
+    auto* paperSave = window.findChild<QToolButton*>(QStringLiteral("LunaSaveOpenPdfToFolder"));
+    if (!paperSave) return fail("Paper heading save icon missing");
+    QToolButton* headerIcons[] = {listMode, cardMode, paperSave, documentsToggle};
+    for (int i = 0; i < 4; ++i) {
+        auto* button = headerIcons[i];
+        if (!button->isVisible() || button->icon().isNull() || button->size() != listMode->size() ||
+            button->iconSize() != listMode->iconSize() ||
+            button->mapToGlobal(button->rect().center()).y() != listMode->mapToGlobal(listMode->rect().center()).y() ||
+            (i > 0 && button->x() - headerIcons[i-1]->x() != listMode->width() + 3))
+            return fail("Paper heading glyphs must share the left icon's size, spacing and center");
+    }
     navigationToggle->click();
     QCoreApplication::processEvents();
     if (!navigation->isHidden() || documents->isHidden() || dock->isHidden() ||

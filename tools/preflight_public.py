@@ -32,6 +32,8 @@ APPROVED = {
     ".gitattributes",
     "assets/icons/ui-library.svg",
     "assets/icons/ui-list-mode.svg",
+    "assets/icons/ui-paper-file-add.svg",
+    "assets/icons/ui-paper-panel.svg",
     "assets/icons/ui-card-mode.svg",
     "tools/capture_ui_reference_windows.mjs",
     'design/REFERENCE.md',

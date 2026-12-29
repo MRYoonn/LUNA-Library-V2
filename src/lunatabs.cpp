@@ -2310,7 +2310,20 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             auto* focus = host.findChild<QAction*>(QStringLiteral("LunaFocusMode")); focus->setChecked(focusKind == 0 || focusKind == 3);
             if (focus->isChecked()) { const QSize available = host.screen()->availableGeometry().size(); host.resize(available - QSize(24, 48)); host.move(8, 8); }
             host.raise(); host.activateWindow(); SetForegroundWindow(reinterpret_cast<HWND>(host.winId())); QCoreApplication::processEvents();
-            if (focusKind == 0) integrationSurface(host.current())->setFocus();
+            if (focusKind == 0) {
+                const QPointer<Editor> expected = host.current();
+                integrationRequire(expected && integrationSurface(expected),
+                    "Expected reader missing before Ctrl+W");
+                integrationSurface(expected)->setFocus();
+                // Entering focus mode, resizing, and activating the native
+                // reader can restart its asynchronous layout work. Test a
+                // single real key after the same editor becomes closable
+                // again, preserving the production guard against busy close.
+                integrationRequire(integrationWait([&] {
+                    return expected && host.current() == expected && ready(expected) &&
+                           !expected->getProgramController()->getIsBusy();
+                }, 4000), "Reader did not become closable after focus-mode activation");
+            }
             else if (focusKind == 1) {
                 auto* query = host.findChild<QLineEdit*>(QStringLiteral("LunaGlobalSearch"));
                 integrationRequire(integrationClick(host, query, query->rect().center()), "Search focus click failed");

@@ -156,6 +156,15 @@ def run(package, output, debugger=None):
                                   shellApprovedQuit=approved_quit, unexpectedAboutToQuit=unexpected_quit)
                     if result.get('accepted') and (not lifetime_ok or not approved_quit or unexpected_quit):
                         result.update(accepted=False, error='Native lifetime trace did not establish safe close/exit')
+                    if code != 0 or result.get('accepted') is not True:
+                        trace_fields = ('event', 'documents', 'activeEditor', 'editor',
+                                        'ctrlWKeys', 'qtAutoRepeat', 'nativePreviousKeyDown',
+                                        'loading', 'document', 'visible')
+                        result['nativeEventTail'] = [
+                            {field: event[field] for field in trace_fields if field in event}
+                            for event in events
+                            if any(token in event.get('event', '') for token in
+                                   ('close', 'ctrl-w', 'activation', 'dispose', 'document'))][-16:]
                     result.update(exitCode=code, qtScale=scale, processPhase=phase)
                     report.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
                     reports.append(result)
@@ -204,6 +213,9 @@ def run(package, output, debugger=None):
             reason = str(probe.get('error', 'native process exited without reason')).replace('\\n', ' ')[:300]
             print(f'[LUNA INTEGRATION BLOCK] scale={scale} process={probe.get("processPhase", "unknown")} '
                   f'phase={phase} exit={probe["exitCode"]} reason={reason}', file=sys.stderr)
+            if probe.get('nativeEventTail'):
+                print('[LUNA NATIVE EVENT TAIL] ' +
+                      json.dumps(probe['nativeEventTail'], sort_keys=True), file=sys.stderr)
             menu = probe.get('nativeTranslationMenu')
             if isinstance(menu, dict):
                 print('[LUNA TRANSLATION MENU] ' + json.dumps(menu, sort_keys=True), file=sys.stderr)

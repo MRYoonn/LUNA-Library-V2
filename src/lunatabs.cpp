@@ -2220,14 +2220,21 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             // items and move their rows. The old 'card' rect was captured
             // before those operations and can right-click a different PDF.
             QListWidgetItem* movePaper = nullptr;
-            QListWidget* moveList = integrationList(host, sourceAForMove, &movePaper);
-            integrationRequire(moveList && movePaper && moveList->isVisible(),
-                "A card missing before real move input");
-            moveList->scrollToItem(movePaper, QAbstractItemView::PositionAtCenter);
-            QCoreApplication::processEvents();
-            moveList = integrationList(host, sourceAForMove, &movePaper);
-            integrationRequire(moveList && movePaper, "A card replaced during move setup");
-            const QPoint movePoint = moveList->visualItemRect(movePaper).center();
+            QListWidget* moveList = nullptr;
+            QPoint movePoint;
+            // The unlink refresh can clear/repopulate the list in separate
+            // event-loop turns. Sample the next stable exact card, not a
+            // pointer obtained before the refresh. Still use real mouse input.
+            integrationRequire(integrationWait([&] {
+                movePaper = nullptr;
+                moveList = integrationList(host, sourceAForMove, &movePaper);
+                if (!moveList || !movePaper || !moveList->isVisible() ||
+                    !moveList->viewport()->isVisible()) return false;
+                moveList->scrollToItem(movePaper, QAbstractItemView::PositionAtCenter);
+                movePoint = moveList->visualItemRect(movePaper).center();
+                return moveList->viewport()->rect().contains(movePoint) &&
+                       moveList->itemAt(movePoint) == movePaper;
+            }, 4000), "Exact paper card did not settle before real move input");
             const bool movingExpectedCard =
                 moveList->viewport()->rect().contains(movePoint) &&
                 moveList->itemAt(movePoint) == movePaper &&
@@ -2342,8 +2349,10 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             }) && host.documentCount() == 2, "Two-document repeated-close setup failed");
             integrationRequire(!second->getProgramController()->hasUnsavedChanges(),
                 "Freshly reopened second PDF unexpectedly has unsaved changes");
-            keyClose(0); integrationRequire(host.documentCount() == 1 && first && host.current() == first,
-                "First of two Ctrl+W keys closed the wrong document");
+            keyClose(0);
+            integrationRequire(integrationWait([&] {
+                return host.documentCount() == 1 && first && host.current() == first;
+            }, 3000), "First of two Ctrl+W keys did not leave the intended first document active");
             keyClose(1); integrationRequire(host.documentCount() == 0, "Second Ctrl+W did not leave an empty window");
             keyClose(2); integrationRequire(host.documentCount() == 0, "Third Ctrl+W changed the empty document state");
         } else {

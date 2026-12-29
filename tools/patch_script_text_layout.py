@@ -485,6 +485,76 @@ def patch_tool_bytes(original: bytes) -> bytes:
     return source.encode("utf-8").replace(b"\n", line_ending)
 
 
+def patch_clip_generator(original: bytes, *, header: bool) -> bytes:
+    """Track actual graphics-state clipping in the selectable text collector."""
+    ending = b"\r\n" if b"\r\n" in original else b"\n"
+    normalized = original.replace(b"\r\n", b"\n")
+    blob = b"blob " + str(len(normalized)).encode("ascii") + b"\x00" + normalized
+    expected = (
+        "d68148823652409ab70ac1f8df9ea2edaef53ed6" if header else
+        "48040c4ec69104ed85940e886ba5d68555874b8a"
+    )
+    if hashlib.sha1(blob).hexdigest() != expected:
+        raise ValueError("Pinned PDF4QT clipping collector blob SHA mismatch")
+    source = normalized.decode("utf-8")
+    if header:
+        source = replace_one(source, 'namespace pdf\n', '''#include <QPainterPath>
+#include <optional>
+#include <vector>
+
+namespace pdf
+''')
+        source = replace_one(source, '    PDFTextLayout m_textLayout;', '''    void performClipping(const QPainterPath& path, Qt::FillRule rule) override;
+    void performSaveGraphicState(ProcessOrder order) override;
+    void performRestoreGraphicState(ProcessOrder order) override;
+    // Null means unrestricted. An engaged empty path means nothing remains visible.
+    std::optional<QPainterPath> m_selectionClip;
+    std::vector<std::optional<QPainterPath>> m_selectionClipStack;
+    PDFTextLayout m_textLayout;''')
+    else:
+        source = replace_one(source, '#include "pdftextlayoutgenerator.h"\n', '#include "pdftextlayoutgenerator.h"\n#include "pdffont.h"\n')
+        source = replace_one(source,
+            'void PDFTextLayoutGenerator::performOutputCharacter(const PDFTextCharacterInfo& info)\n',
+            '''void PDFTextLayoutGenerator::performClipping(const QPainterPath& path, Qt::FillRule rule)
+{
+    // Store the clip in exactly the device coordinate space of info.matrix.
+    QPainterPath deviceClip = getCurrentWorldMatrix().map(path);
+    deviceClip.setFillRule(rule);
+    if (m_selectionClip) m_selectionClip = m_selectionClip->intersected(deviceClip);
+    else m_selectionClip = deviceClip;
+}
+
+void PDFTextLayoutGenerator::performSaveGraphicState(ProcessOrder order)
+{
+    if (order == ProcessOrder::AfterOperation) m_selectionClipStack.push_back(m_selectionClip);
+}
+
+void PDFTextLayoutGenerator::performRestoreGraphicState(ProcessOrder order)
+{
+    if (order == ProcessOrder::BeforeOperation && !m_selectionClipStack.empty())
+    {
+        m_selectionClip = m_selectionClipStack.back();
+        m_selectionClipStack.pop_back();
+    }
+}
+
+void PDFTextLayoutGenerator::performOutputCharacter(const PDFTextCharacterInfo& info)
+''')
+        source = replace_one(source, '        m_textLayout.addCharacter(info);', '''        if (m_selectionClip)
+        {
+            if (m_selectionClip->isEmpty()) return;
+            if (info.outline && info.outline->getBoundingRect().isValid())
+            {
+                const QRectF box = info.matrix.mapRect(info.outline->getBoundingRect()).normalized();
+                if (!m_selectionClip->boundingRect().intersects(box) ||
+                    !m_selectionClip->intersects(box)) return;
+            }
+            else if (!m_selectionClip->contains(info.matrix.map(QPointF(0, 0)))) return;
+        }
+        m_textLayout.addCharacter(info);''')
+    return source.encode("utf-8").replace(b"\n", ending)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("pdf4qt_root", type=Path)
@@ -492,7 +562,13 @@ def main() -> None:
     args = parser.parse_args()
     root = args.pdf4qt_root.resolve(strict=True)
     outputs = {}
-    for relative, patch in ((RELATIVE, patch_bytes), (TOOL_SOURCE, patch_tool_bytes)):
+    generator = RELATIVE.with_name("pdftextlayoutgenerator.cpp")
+    for relative, patch in (
+        (RELATIVE, patch_bytes),
+        (TOOL_SOURCE, patch_tool_bytes),
+        (generator, lambda original: patch_clip_generator(original, header=False)),
+        (generator.with_suffix(".h"), lambda original: patch_clip_generator(original, header=True)),
+    ):
         path = root / relative
         if not path.is_file() or path.is_symlink():
             raise ValueError("Expected ordinary pinned PDF4QT text selection file")

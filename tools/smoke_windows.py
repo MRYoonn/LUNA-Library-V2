@@ -69,6 +69,27 @@ def synthetic_pdf(page_count: int = 1, *, bibliography_author: str | None = None
             b"<< /Type /Annot /Subtype /Link /Rect [40 190 107 205] /Border [0 0 0] /Dest [6 0 R /XYZ null 220 null] >>",
             b"<< /Type /Annot /Subtype /Link /Rect [122 190 195 205] /Border [0 0 0] /A << /S /GoTo /D (chapter-two) >> >>",
         ]
+    if toc_links:
+        # Crop a nested imported form to a small band, as in a translation
+        # that embeds a figure from an otherwise complete source page.
+        outer = len(objects) + 1
+        inner = outer + 1
+        objects[5] = objects[5].replace(b"/Font << /F1 4 0 R >>",
+            b"/Font << /F1 4 0 R >> /XObject << /Crop " + str(outer).encode() + b" 0 R >>")
+        old_second = second
+        second = b"q /Crop Do Q\n" + old_second
+        objects[6] = b"<< /Length " + str(len(second)).encode() + b" >>\nstream\n" + second + b"endstream"
+        def form(bbox, resources, commands):
+            return (b"<< /Type /XObject /Subtype /Form /BBox " + bbox + b" /Resources " + resources +
+                    b" /Length " + str(len(commands)).encode() + b" >>\nstream\n" + commands + b"endstream")
+        objects += [
+            form(b"[20 185 180 220]", b"<< /XObject << /Full " + str(inner).encode() + b" 0 R >> >>",
+                 b"/Full Do\n"),
+            form(b"[0 0 300 220]", b"<< /Font << /F1 4 0 R >> >>",
+                 b"BT /F1 10 Tf 40 202 Td (VISIBLEFORM) Tj ET\n"
+                 b"BT /F1 12 Tf 46 121 Td (HIDDENCROP) Tj ET\n"
+                 b"BT /F1 12 Tf 130 98 Td (HIDDENSPAN) Tj ET\n"),
+        ]
     info_reference = 0
     if bibliography_author:
         objects.append(b"<< /Author (Hao Fang) >>")

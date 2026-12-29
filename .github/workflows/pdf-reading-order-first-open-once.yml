@@ -1,7 +1,7 @@
 name: Validate reader navigation and text selection on Windows
 on:
   push:
-    branches: [fix/pdf-reading-order-first-open, fix/pdf-toc-local-links, fix/pdf-translation-attachments, fix/paper-header-icon-style]
+    branches: [fix/pdf-reading-order-first-open, fix/pdf-toc-local-links, fix/pdf-translation-attachments, fix/paper-header-icon-style, fix/selection-respect-pdf-clip]
 permissions:
   actions: write
   contents: read

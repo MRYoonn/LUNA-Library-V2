@@ -557,6 +557,50 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             !copies({38,-90},{84,-90}).isEmpty())
             return fail("Raised/lowered scripts were lost on horizontal or slanted drag");
     }
+    checkpoint("Reader phase: uneven columns keep whitespace endpoints in their own lane");
+    for (const bool shortRight : {false, true}) {
+        pdf::PDFTextLayout uneven;
+        const auto addLine = [&](qreal x, qreal y, const QString& str) {
+            QPainterPath shape;
+            shape.addRect(QRectF(0, -2, 4.35, 9.5));
+            const pdf::PDFGlyphOutline outline(shape);
+            for (const QChar ch : str) {
+                pdf::PDFTextCharacterInfo glyph;
+                glyph.character = ch;
+                glyph.outline = &outline;
+                glyph.fontSize = 10;
+                glyph.advance = 5;
+                glyph.matrix.translate(x, -y);
+                uneven.addCharacter(glyph);
+                x += 5;
+            }
+        };
+        for (int i = 0; i < (shortRight ? 10 : 3); ++i)
+            addLine(45, 45 + 14 * i, QStringLiteral("LEFT A%1 left common paragraph words across").arg(i + 1));
+        for (int i = 0; i < (shortRight ? 3 : 10); ++i)
+            addLine(310, 45 + 14 * i, QStringLiteral("RIGHT A%1 right common paragraph words across").arg(i + 1));
+        uneven.perform();
+        const auto copy = [&](QPointF a, QPointF b) {
+            const auto range = uneven.createTextSelection(0, a, b);
+            return uneven.getTextFromSelection(range, 0).simplified();
+        };
+        const QPointF start(shortRight ? 364 : 99, -45);
+        const QPointF blank(shortRight ? 325 : 250, -157);
+        const QString local = copy(start, blank);
+        const QString shortTag = shortRight ? QStringLiteral("RIGHT A3") : QStringLiteral("LEFT A3");
+        const QString otherTag = shortRight ? QStringLiteral("LEFT A") : QStringLiteral("RIGHT A");
+        if (!local.contains(shortTag) || !local.endsWith(QStringLiteral("across")) ||
+            local.contains(otherTag) || local != copy(blank, start))
+            return fail("Whitespace below a short column selected text across the gutter");
+        if (!shortRight) {
+            const QPointF rightText(350, -145);
+            const QString cross = copy(start, rightText);
+            if (cross.indexOf(QStringLiteral("LEFT A3")) < 0 ||
+                cross.indexOf(QStringLiteral("RIGHT A1")) <= cross.indexOf(QStringLiteral("LEFT A3")) ||
+                cross != copy(rightText, start) || cross.contains(QStringLiteral("RIGHT A10")))
+                return fail("A real cross-column endpoint did not preserve reading order");
+        }
+    }
     checkpoint("Reader phase: inline superscript/subscript native selection and copy order");
     // Page 2 contains independently typeset raised (sp3) and lowered (CF3)
     // PDF glyph runs. Ctrl+C must not move '3' to another paragraph.

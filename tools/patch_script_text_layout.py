@@ -247,10 +247,11 @@ static bool selectLunaReadingRange(const PDFTextBlocks& blocks, PDFInteger page,
     {
         PDFCharacterPointer caret;
         QRectF lineBox;
+        qreal horizontalMiss = 0.0;
         qreal distance = std::numeric_limits<qreal>::infinity();
         bool supported = false;
     };
-    auto locate = [&](QPointF point)
+    auto locate = [&](QPointF point, const QRectF* lane = nullptr)
     {
         Hit hit;
         const PDFTextLine* selectedLine = nullptr;
@@ -262,6 +263,13 @@ static bool selectLunaReadingRange(const PDFTextBlocks& blocks, PDFInteger page,
                 const auto& line = lines[li];
                 if (line.getCharacters().empty()) continue;
                 const QRectF box = line.getBoundingBox().boundingRect();
+                // When the other endpoint is in empty space underneath a
+                // short column, stay in its text lane. Do not use headings
+                // or adjacent columns as substitute endpoints.
+                if (lane && (box.left() < lane->left() - 4.0 ||
+                             box.right() > lane->right() + 4.0 ||
+                             box.right() <= lane->left() || box.left() >= lane->right()))
+                    continue;
                 const qreal dx = point.x() - qBound(box.left(), point.x(), box.right());
                 const qreal dy = point.y() - qBound(box.top(), point.y(), box.bottom());
                 // Prefer the nearest line, breaking overlapping-box ties
@@ -271,6 +279,7 @@ static bool selectLunaReadingRange(const PDFTextBlocks& blocks, PDFInteger page,
                 if (distance >= hit.distance) continue;
                 hit.distance = distance;
                 hit.lineBox = box;
+                hit.horizontalMiss = qAbs(dx);
                 hit.caret = { page, bi, li, 0 };
                 selectedLine = &line;
             }
@@ -283,6 +292,12 @@ static bool selectLunaReadingRange(const PDFTextBlocks& blocks, PDFInteger page,
                 const auto d = glyph.character.direction();
                 return d == QChar::DirR || d == QChar::DirAL;
             });
+        if (lane && point.y() < hit.lineBox.top()) {
+            hit.caret.characterIndex = glyphs.size();
+            return hit;
+        }
+        if (lane && point.y() > hit.lineBox.bottom())
+            return hit;
         for (const auto& glyph : glyphs)
         {
             if (point.x() <= glyph.boundingBox.boundingRect().center().x()) break;
@@ -294,6 +309,22 @@ static bool selectLunaReadingRange(const PDFTextBlocks& blocks, PDFInteger page,
     if (a == b) return true;
     Hit start = locate(a), end = locate(b);
     if (!start.supported || !end.supported) return false;
+    // An endpoint over real text may switch columns. A nearest-line guess
+    // across a gutter must not steal an endpoint still within the other
+    // endpoint's column footprint. Apply symmetrically for reverse drags.
+    auto keepLane = [&](const Hit& anchor, const Hit& focus, QPointF point)
+    {
+        if (anchor.horizontalMiss > 1.0 || focus.horizontalMiss < 4.0)
+            return focus;
+        const QRectF lane = blocks[anchor.caret.blockIndex].getBoundingBox().boundingRect();
+        if (point.x() < lane.left() || point.x() > lane.right())
+            return focus;
+        const Hit local = locate(point, &lane);
+        return local.supported ? local : focus;
+    };
+    const Hit correctedStart = keepLane(end, start, a);
+    end = keepLane(start, end, b);
+    start = correctedStart;
     // A horizontal drag wholly in white space between lines is not text.
     if (a.y() == b.y() && start.caret.blockIndex == end.caret.blockIndex &&
         start.caret.lineIndex == end.caret.lineIndex &&

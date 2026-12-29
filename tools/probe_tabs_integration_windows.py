@@ -204,6 +204,9 @@ def run(package, output, debugger=None):
             reason = str(probe.get('error', 'native process exited without reason')).replace('\\n', ' ')[:300]
             print(f'[LUNA INTEGRATION BLOCK] scale={scale} process={probe.get("processPhase", "unknown")} '
                   f'phase={phase} exit={probe["exitCode"]} reason={reason}', file=sys.stderr)
+            menu = probe.get('nativeTranslationMenu')
+            if isinstance(menu, dict):
+                print('[LUNA TRANSLATION MENU] ' + json.dumps(menu, sort_keys=True), file=sys.stderr)
         else:
             print('[LUNA INTEGRATION BLOCK] diagnostic launcher: '
                   + str(diagnostic.get('error', 'missing or invalid native report'))[:300],

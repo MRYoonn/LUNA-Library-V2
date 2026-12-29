@@ -2118,10 +2118,12 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                             QApplication::widgetAt(viewport->mapToGlobal(point))==viewport;
                     });
                     if(!targetReady) {
+                        result["nativeTranslationMenu"]=QJsonObject{{"action",actionName},{"targetReady",false}};
                         qWarning("Translation menu target did not settle: %s", qPrintable(actionName));
                         return false;
                     }
                     bool chosen=false,selected=!picker;
+                    bool popupSeen=false,actionSeen=false,enabled=false,keyQueued=false;
                     QTimer timer;
                     QObject::connect(&timer,&QTimer::timeout,&host,[&] {
                         if(picker && chosen && !selected) {
@@ -2136,10 +2138,20 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                         if(chosen)return;
                         auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
                         if(!menu)return;
-                        for(auto* action:menu->actions())if(action->objectName()==actionName && action->isEnabled()) {
-                            chosen=true;menu->setActiveAction(action);integrationKey(VK_RETURN);return;
+                        popupSeen=true;
+                        for(auto* action:menu->actions())if(action->objectName()==actionName) {
+                            actionSeen=true;enabled=action->isEnabled();
+                            if(enabled) {
+                                menu->setActiveAction(action);
+                                if(menu->activeAction()==action) {
+                                    keyQueued=integrationKey(VK_RETURN);
+                                    chosen=keyQueued;
+                                    if(chosen)return;
+                                }
+                            }
+                            break;
                         }
-                        menu->close();
+                        if(!chosen)menu->close();
                     });
                     timer.start(25);
                     const bool clicked=integrationClick(host,widget->viewport(),point,true);
@@ -2148,7 +2160,9 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                     const bool completed=clicked && integrationWait([&] { return chosen&&selected; });
                     timer.stop();
                     result["nativeTranslationMenu"]=QJsonObject{
-                        {"clickQueued",clicked},{"actionChosen",chosen},{"fileSelected",selected}};
+                        {"action",actionName},{"targetReady",targetReady},{"clickQueued",clicked},
+                        {"popupSeen",popupSeen},{"actionSeen",actionSeen},{"enabled",enabled},
+                        {"keyQueued",keyQueued},{"actionChosen",chosen},{"fileSelected",selected}};
                     if(!completed) {
                         qWarning("Translation menu %s: native click=%d, action=%d, file=%d",
                                  qPrintable(actionName),clicked,chosen,selected);
@@ -2177,6 +2191,10 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                 }),"Translation did not open in its own tab");
                 integrationRequire(host.closeTab(tabs->indexOf(host.current())) && host.documentCount()==1,
                     "Could not close only the translation fixture tab");
+                integrationRequire(integrationWait([&] {
+                    return host.current()==a && ready(a) && host.isActiveWindow() &&
+                           !QApplication::activePopupWidget() && !QApplication::activeModalWidget();
+                }),"Returning from the translation tab did not restore the original reader and focus");
                 integrationRequire(context(pdf,QStringLiteral("LunaDetachTranslation"),false),"Native Unlink Translation menu failed");
                 integrationRequire(integrationWait([&] {
                     auto* widget=integrationList(host,pdf,&child);

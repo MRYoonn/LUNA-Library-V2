@@ -552,20 +552,19 @@ public:
         const QRect citeArea = oneLineTitle ? citationRect(r).translated(0, -19) : citationRect(r);
         painter->drawText(citeArea, Qt::AlignLeft | Qt::AlignVCenter,
             QFontMetrics(captionFont).elidedText(metadata, Qt::ElideRight, citeArea.width()));
-        const QRect content = contentRect(r);
-        painter->setPen(QColor(kLINE));
-        painter->drawLine(content.left(), memoRect(r).top() - 8, content.right(), memoRect(r).top() - 8);
         const QString memo = index.data(Qt::UserRole + 4).toString();
-        painter->setPen(QColor(memo.isEmpty() ? "#829BBE" : "#48648A"));
-        const QRect note = memoRect(r);
-        readerIcon(QStringLiteral("memo-inline")).paint(painter,
-            QRect(note.left(), note.center().y() - 8, 16, 16),
-            Qt::AlignCenter, QIcon::Normal, QIcon::Off);
-        const QRect noteText = note.adjusted(22, 0, 0, 0);
-        painter->drawText(noteText, Qt::AlignLeft | Qt::AlignVCenter,
-            QFontMetrics(captionFont).elidedText(
-                memo.isEmpty() ? QStringLiteral("메모 추가") : memo,
-                Qt::ElideRight, noteText.width()));
+        if (!memo.trimmed().isEmpty()) {
+            const QRect content = contentRect(r);
+            const QRect note = memoRect(r);
+            painter->setPen(QColor(kLINE));
+            painter->drawLine(content.left(), note.top() - 8, content.right(), note.top() - 8);
+            painter->setPen(QColor("#48648A"));
+            readerIcon(QStringLiteral("memo-inline")).paint(painter,
+                QRect(note.left(), note.center().y() - 8, 16, 16));
+            const QRect noteText = note.adjusted(22, 0, 0, 0);
+            painter->drawText(noteText, Qt::AlignLeft | Qt::AlignVCenter,
+                QFontMetrics(captionFont).elidedText(memo, Qt::ElideRight, noteText.width()));
+        }
         const QRect favorite = favoriteRect(r);
         painter->setPen(QPen(QColor(kLINE), 1));
         painter->setBrush(QColor(255, 255, 255, 240));
@@ -665,18 +664,17 @@ private:
         // Reserve two title lines, but put the citation immediately below them.
         painter->drawText(QRect(left, r.top()+49, width, 20), Qt::AlignVCenter | Qt::AlignLeft,
             QFontMetrics(captionFont).elidedText(metadata, Qt::ElideRight, width));
-        painter->setPen(QColor(kLINE));
-        painter->drawLine(left, r.top()+80, left+width, r.top()+80);
-        painter->setPen(QColor(index.data(Qt::UserRole + 4).toString().isEmpty() ?
-                               "#829BBE" : "#48648A"));
-        const QRect memo = compactMemoRect(r);
-        readerIcon(QStringLiteral("memo-inline")).paint(painter,
-            QRect(memo.left(), memo.center().y()-7, 15, 15));
         const QString note = index.data(Qt::UserRole + 4).toString();
-        painter->drawText(memo.adjusted(20, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft,
-            QFontMetrics(captionFont).elidedText(
-                note.isEmpty() ? QStringLiteral("메모 추가") : note, Qt::ElideRight,
-                qMax(15, memo.width()-20)));
+        if (!note.trimmed().isEmpty()) {
+            painter->setPen(QColor(kLINE));
+            painter->drawLine(left, r.top()+80, left+width, r.top()+80);
+            painter->setPen(QColor("#48648A"));
+            const QRect memo = compactMemoRect(r);
+            readerIcon(QStringLiteral("memo-inline")).paint(painter,
+                QRect(memo.left(), memo.center().y()-7, 15, 15));
+            painter->drawText(memo.adjusted(20, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                QFontMetrics(captionFont).elidedText(note, Qt::ElideRight, qMax(15, memo.width()-20)));
+        }
         readerIcon(QStringLiteral("star")).paint(painter,
             compactFavoriteRect(r).adjusted(1,1,-1,-1), Qt::AlignCenter,
             index.data(Qt::UserRole + 2).toBool() ? QIcon::Selected : QIcon::Disabled);
@@ -3305,7 +3303,8 @@ private:
             auto* favorite = menu.addAction(item->data(Qt::UserRole + 2).toBool() ? QStringLiteral("즐겨찾기 해제") : QStringLiteral("즐겨찾기 추가"));
             auto* crop = menu.addAction(QStringLiteral("현재 PDF의 썸네일 지정…"));
             crop->setEnabled(QFileInfo(path).canonicalFilePath() == QFileInfo(viewer_->getProgramController()->getOriginalFileName()).canonicalFilePath());
-            auto* memo = menu.addAction(QStringLiteral("메모 편집…"));
+            auto* memo = menu.addAction(item->data(Qt::UserRole + 4).toString().trimmed().isEmpty()
+                ? QStringLiteral("메모 추가…") : QStringLiteral("메모 편집…"));
             memo->setObjectName(QStringLiteral("LunaEditPaperMemo"));
             auto* citation = menu.addAction(QStringLiteral("서지정보 수정…"));
             auto* renameFromTitle=menu.addAction(QStringLiteral("서지정보 제목으로 실제 PDF 파일명 변경…"));
@@ -5087,9 +5086,30 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
     QCoreApplication::processEvents();
     if (library->thumbnailPopup_ && library->thumbnailPopup_->isVisible())
         return fail("Removed paper hover preview unexpectedly appeared");
-    // No click-to-edit: an incidental click on the '+ 메모' line must
-    // never open a QLineEdit. Explicit editItem is the same method invoked
-    // by the right-click "메모 편집…" action.
+    // Check the real delegate paint path in both modes: no placeholder,
+    // icon or rule for blank notes, but a saved note still paints.
+    const auto paintsMemo = [&](bool compact) {
+        DocumentCard delegate;
+        delegate.setCompact(compact);
+        QStyleOptionViewItem opt;
+        opt.rect = QRect(0, 0, 360, compact ? DocumentCard::kCompactHeight : DocumentCard::kCardHeight);
+        opt.font = list->font();
+        QImage preview(opt.rect.size(), QImage::Format_ARGB32_Premultiplied);
+        preview.fill(Qt::transparent);
+        {
+            QPainter painter(&preview);
+            delegate.paint(&painter, opt, list->model()->index(list->row(item), 0));
+        }
+        const QRect row = compact ? DocumentCard::compactMemoRect(opt.rect) : DocumentCard::memoRect(opt.rect);
+        const QRgb background = preview.pixel(row.left(), row.top() - 10);
+        for (int y = row.top() - 8; y <= row.bottom(); ++y)
+            for (int x = row.left(); x < row.left() + 64; ++x)
+                if (preview.pixel(x, y) != background) return true;
+        return false;
+    };
+    if (paintsMemo(false) || paintsMemo(true))
+        return fail("Empty paper memo painted a prompt or divider in card/list");
+    // A normal click never opens the editor. The context menu calls editItem.
     checkpoint("memo-enter");
     const QPoint memoPoint = DocumentCard::memoRect(list->visualItemRect(item)).center();
     mouse(list->viewport(), QEvent::MouseButtonPress, memoPoint, Qt::LeftButton, Qt::LeftButton);
@@ -5104,6 +5124,8 @@ bool verifyLibraryUi(pdfviewer::PDFEditorMainWindow& window, QString& error, con
     QApplication::sendEvent(memoInput, &memoEnter);
     if (!wait([&] { return item->data(Qt::UserRole + 4).toString() == QStringLiteral("합성 메모 검색 742"); }))
         return fail("Enter did not commit inline paper memo");
+    if (!paintsMemo(false) || !paintsMemo(true))
+        return fail("Saved paper memo did not paint in card/list");
     QSettings persistedMemo(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LUNA"), QStringLiteral("LUNA Library"));
     if (persistedMemo.value(QStringLiteral("library/memos/") + openedDateKey(path)).toString() != QStringLiteral("합성 메모 검색 742"))
         return fail("Paper memo did not persist in local metadata");

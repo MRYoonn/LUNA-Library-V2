@@ -2221,7 +2221,6 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
             // before those operations and can right-click a different PDF.
             QListWidgetItem* movePaper = nullptr;
             QListWidget* moveList = nullptr;
-            QPoint movePoint;
             // The unlink refresh can clear/repopulate the list in separate
             // event-loop turns. Sample the next stable exact card, not a
             // pointer obtained before the refresh. Still use real mouse input.
@@ -2231,10 +2230,11 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
                 if (!moveList || !movePaper || !moveList->isVisible() ||
                     !moveList->viewport()->isVisible()) return false;
                 moveList->scrollToItem(movePaper, QAbstractItemView::PositionAtCenter);
-                movePoint = moveList->visualItemRect(movePaper).center();
-                return moveList->viewport()->rect().contains(movePoint) &&
-                       moveList->itemAt(movePoint) == movePaper;
+                const QPoint candidatePoint = moveList->visualItemRect(movePaper).center();
+                return moveList->viewport()->rect().contains(candidatePoint) &&
+                       moveList->itemAt(candidatePoint) == movePaper;
             }, 4000), "Exact paper card did not settle before real move input");
+            const QPoint movePoint = moveList->visualItemRect(movePaper).center();
             const bool movingExpectedCard =
                 moveList->viewport()->rect().contains(movePoint) &&
                 moveList->itemAt(movePoint) == movePaper &&

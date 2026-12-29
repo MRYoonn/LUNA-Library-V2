@@ -498,11 +498,13 @@ def patch_clip_generator(original: bytes, *, header: bool) -> bytes:
         raise ValueError("Pinned PDF4QT clipping collector blob SHA mismatch")
     source = normalized.decode("utf-8")
     if header:
-        source = replace_one(source, 'namespace pdf\n', '''#include <QPainterPath>
+        source = replace_one(source, '\nnamespace pdf\n{\n', '''
+#include <QPainterPath>
 #include <optional>
 #include <vector>
 
 namespace pdf
+{
 ''')
         source = replace_one(source, '    PDFTextLayout m_textLayout;', '''    void performClipping(const QPainterPath& path, Qt::FillRule rule) override;
     void performSaveGraphicState(ProcessOrder order) override;

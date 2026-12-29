@@ -565,7 +565,8 @@ class NativeTabsContract(unittest.TestCase):
             'titleMetrics.elidedText(visibleText, Qt::ElideRight, heading.width())',
             'luna::Bibliography::lastListedAuthor(',
             'QFontMetrics(captionFont).elidedText(metadata, Qt::ElideRight, citeArea.width())',
-            'painter->drawLine(content.left(), memoRect(r).top() - 8, content.right(), memoRect(r).top() - 8)',
+            'if (!memo.trimmed().isEmpty())',
+            'painter->drawLine(content.left(), note.top() - 8, content.right(), note.top() - 8)',
             'readerIcon(QStringLiteral("memo-inline"))',
             'const QRect favorite = favoriteRect(r);',
             'const QSize fitted = image.size().scaled(frame.size(), Qt::KeepAspectRatio)',
@@ -673,7 +674,11 @@ class NativeTabsContract(unittest.TestCase):
         self.assertIn('localSettingsMatch', tabs)
         self.assertNotIn('Inline memo editor did not focus', tabs)
         self.assertNotIn('Memo edit mouse input failed', tabs)
-        self.assertIn('menu.addAction(QStringLiteral("메모 편집…"))', library)
+        self.assertIn('menu.addAction(item->data(Qt::UserRole + 4).toString().trimmed().isEmpty()', library)
+        self.assertIn('? QStringLiteral("메모 추가…") : QStringLiteral("메모 편집…")', library)
+        self.assertNotIn('QStringLiteral("메모 추가")', library)
+        self.assertIn('Empty paper memo painted a prompt or divider in card/list', library)
+        self.assertIn('Saved paper memo did not paint in card/list', library)
         self.assertIn('list->setEditTriggers(QAbstractItemView::NoEditTriggers)', library)
         self.assertIn('list->editItem(item);', library)
 

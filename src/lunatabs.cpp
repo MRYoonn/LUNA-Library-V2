@@ -1124,9 +1124,14 @@ static void verifyIntegration(NativeTabs& host, const QStringList& files, const 
         const int leftPitch=centerX(noteLeft)-centerX(selectLeft);
         QToolButton* trailing[] = {bookmarkRight,copyRight,searchRight,printRight};
         integrationRequire(leftPitch >= 36 && leftPitch <= 56, "Unexpected left toolbar icon pitch");
-        for (int i=1; i<4; ++i)
-            integrationRequire(qAbs(centerX(trailing[i])-centerX(trailing[i-1])-leftPitch)<=1,
+        for (int i=1; i<4; ++i) {
+            const int rightPitch=centerX(trailing[i])-centerX(trailing[i-1]);
+            if (qAbs(rightPitch-leftPitch)>1)
+                qWarning("Reader icon pitch: left=%d right=%d pair=%d buttonWidth=%d",
+                         leftPitch,rightPitch,i,trailing[i]->width());
+            integrationRequire(qAbs(rightPitch-leftPitch)<=1,
                 "Right toolbar icons are not spaced like the left toolbar icons");
+        }
         result["firstOpenToolbarIconCenters"] = true;
         auto* eighth=host.findChild<QAction*>(QStringLiteral("LunaPinnedMarkerChoice8"));
         integrationRequire(eighth && eighth->isCheckable(), "Eighth marker pin/unpin action missing");

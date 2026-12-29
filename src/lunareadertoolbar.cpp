@@ -1706,25 +1706,11 @@ public:
         searchButton_->setDefaultAction(nativeAction(*editor_,"actionFind"));
         printButton_->setDefaultAction(nativeAction(*editor_,"actionPrint"));
         bar_->addAction(rightGroupAction_);
-        bar_->ensurePolished();
-        rightGroup_->ensurePolished();
-        rightGroup_->layout()->activate();
         bar_->show();
-        bar_->layout()->activate();
-        // Match the spacing of the regular tools at the left, rather than
-        // letting the trailing action group pack its glyphs more tightly.
-        auto* selection = bar_->widgetForAction(nativeAction(*editor_,"actionSelectText"));
-        auto* note = bar_->widgetForAction(nativeAction(*editor_,"LunaFreeTextBox"));
-        constexpr int fallbackPitch = 42;
-        int pitch = fallbackPitch;
-        if (selection && note && selection->isVisible() && note->isVisible()) {
-            const int measured = note->geometry().center().x() - selection->geometry().center().x();
-            if (measured >= 36 && measured <= 56) pitch = measured;
-        }
-        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_})
-            button->setFixedWidth(pitch - rightGroup_->layout()->spacing());
-        rightGroup_->layout()->activate();
-        bar_->layout()->activate();
+        matchTrailingIconPitch();
+        // The toolbar can still be awaiting its first parent layout when a
+        // document binds. Recheck on the next event turn without tab switching.
+        QTimer::singleShot(0, this, [this] { matchTrailingIconPitch(); });
         synchronize();
     }
     void unbind() {
@@ -1732,6 +1718,30 @@ public:
         for (auto* action : bar_->actions()) bar_->removeAction(action);
     }
 private:
+    void matchTrailingIconPitch() {
+        if (!editor_) return;
+        bar_->ensurePolished();
+        bar_->layout()->activate();
+        auto* selection = bar_->widgetForAction(nativeAction(*editor_,"actionSelectText"));
+        auto* note = bar_->widgetForAction(nativeAction(*editor_,"LunaFreeTextBox"));
+        int pitch = 40; // 21 px glyph + 14 px padding + 5 px toolbar spacing.
+        if (selection && note && selection->isVisible() && note->isVisible()) {
+            const auto centerX = [this](QWidget* button) {
+                return button->mapTo(bar_,button->rect().center()).x();
+            };
+            const int measured = centerX(note) - centerX(selection);
+            if (measured >= 36 && measured <= 56) pitch = measured;
+        }
+        auto* layout = rightGroup_->layout();
+        const int width = pitch - layout->spacing();
+        for (auto* button : {bookmarkButton_,copyButton_,searchButton_,printButton_}) {
+            if (button->minimumWidth() != width) button->setFixedWidth(width);
+        }
+        rightGroup_->updateGeometry();
+        bar_->layout()->invalidate();
+        bar_->layout()->activate();
+        layout->activate();
+    }
     QString bookmarkKey() const {
         if (!editor_ || !editor_->getProgramController()->getDocument()) return {};
         const QFileInfo info(editor_->getProgramController()->getOriginalFileName());

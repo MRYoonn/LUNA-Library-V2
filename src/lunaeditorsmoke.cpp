@@ -562,6 +562,18 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
     // PDF glyph runs. Ctrl+C must not move '3' to another paragraph.
     {
         const pdf::PDFTextLayout layout = proxy->getTextLayoutCompiler()->getTextLayoutLazy(1);
+        QString clipEvidence;
+        for (const auto& block : layout.getTextBlocks()) {
+            for (const auto& line : block.getLines()) {
+                for (const auto& glyph : line.getCharacters())
+                    if (!glyph.character.isSpace()) clipEvidence += glyph.character;
+            }
+        }
+        if (!clipEvidence.contains(QStringLiteral("VISIBLEFORM")) ||
+            clipEvidence.contains(QStringLiteral("HIDDENCROP")) ||
+            clipEvidence.contains(QStringLiteral("HIDDENSPAN")) ||
+            !clipEvidence.contains(QStringLiteral("Secondsyntheticpage")))
+            return fail("Selectable text escaped the nested PDF crop or the host clip was not restored");
         const auto flows = pdf::PDFTextFlow::createTextFlows(layout, pdf::PDFTextFlow::RemoveSoftHyphen, 1);
         const QString copied = flows.empty() ? QString() : flows.front().getText();
         bool raisedGrouped = false, loweredGrouped = false;

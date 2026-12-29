@@ -23,7 +23,31 @@ ZIP_SHA = '3e925756a02b33073b0f00187eec6aceee58b8b6a435fd96ff015e34ecdc83cc'
 MANIFEST_SHA = '869088a2a6d4dd95eec7ed9b13810fdf3558e8c7fdaedada17170f12363a9fb0'
 
 
-def run(candidate,output,temporary):
+def compatible_probe(candidate, temporary):
+    # A current EXE may import symbols missing from immutable v304 DLLs.
+    # The historical control is exercised with a probe known to load there.
+    # The separate current-package grid test still tests the new renderer.
+    known = temporary/'compatible-probe'
+    known.mkdir()
+    tag = 'v0.9.0.320'
+    subprocess.run(['gh','release','download',tag,'--repo',REPO,
+        '--pattern','LUNA-Windows-Portable.zip','--pattern','LUNA-Release.json','--dir',str(known)],check=True)
+    archive = known/'LUNA-Windows-Portable.zip'
+    manifest = known/'LUNA-Release.json'
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == 'e217b9db5defd7b35d9337b9d6fd9bcb63126112ebd3c5d3b5d5b258bff2fe73'
+    assert hashlib.sha256(manifest.read_bytes()).hexdigest() == '62a6bff239a536443dd7eafcfb8ae6fbdf7bba11fc883b04085681a808654f80'
+    meta = json.loads(manifest.read_text())
+    assert meta['tag'] == tag and meta['commit'] == 'c696627bbb0df10bddf4ea6d39eadce8eca3d58d'
+    with zipfile.ZipFile(archive) as archive_zip:
+        exe = archive_zip.read('LUNA.exe')
+        expected = [f['sha256'] for f in meta['files'] if f['path'] == 'LUNA.exe']
+        assert expected == [hashlib.sha256(exe).hexdigest()]
+    out = known/'LUNA.exe'
+    out.write_bytes(exe)
+    return out, tag
+
+
+def run(candidate,output,temporary,*,pinned=False):
     from probe_vector_grid_windows import main as original_six, native_zoom_matrix
     output.mkdir(parents=True)
     download=temporary/'release';download.mkdir()
@@ -57,7 +81,9 @@ def run(candidate,output,temporary):
         p=original[name]['pixel_metrics'];assert p['icc_gray_pixels']<400 and p['device_gray_pixels']<800
     # Record exact identities before replacing only this disposable EXE. All
     # renderer/Qt dependencies remain byte-identical to the official release.
-    provenance={'officialTag':'v0.9.0.304','officialSource':SOURCE,'officialZipSha256':ZIP_SHA,
+    probe_tag = None
+    if pinned: candidate, probe_tag = compatible_probe(candidate, temporary)
+    provenance={'compatibleProbeTag':probe_tag,'officialTag':'v0.9.0.304','officialSource':SOURCE,'officialZipSha256':ZIP_SHA,
         'officialExeSha256':info['exeSha256'],'probeExeSha256':hashlib.sha256(candidate.read_bytes()).hexdigest(),
         'diagnosticOnly':'new read-only capture hook with untouched v304 engine; never a distributable package',
         'rendererFiles':{v['path']:v['sha256'] for v in metadata['files'] if v['path'].endswith('.dll')}}
@@ -88,6 +114,7 @@ def run(candidate,output,temporary):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('candidate',type=Path);p.add_argument('output',type=Path)
+    p.add_argument('--pinned-compatible-probe',action='store_true')
     a=p.parse_args()
     with tempfile.TemporaryDirectory(prefix='luna-public-v304-baseline-') as temp:
-        run(a.candidate.resolve(),a.output.resolve(),Path(temp))
+        run(a.candidate.resolve(),a.output.resolve(),Path(temp),pinned=a.pinned_compatible_probe)

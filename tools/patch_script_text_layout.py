@@ -89,13 +89,102 @@ static bool isLunaAdjacentBodyRun(const TextCharacter& a, const TextCharacter& b
     return overlap >= -0.48 * size && overlap <= 0.35 * qMin(x.width(), y.width());
 }
 
+// Detect a repeated, physically empty corridor before native neighbor edges
+// can weld both columns into one line. Only consider substantial, aligned
+// text runs on four consecutive body baselines. One wide justified gap,
+// explicit word spaces, ragged single rows and rotated/RTL text are not
+// evidence of a separate column.
+struct LunaGutter { qreal x, loY, hiY, font; };
+static std::vector<LunaGutter> findLunaNarrowGutters(const TextCharacters& characters, qreal angle)
+{
+    std::vector<LunaGutter> result;
+    if ((angle > 2.0 && angle < 358.0) || characters.size() < 80 || characters.size() > 20000)
+        return result;
+    std::vector<const TextCharacter*> ordered;
+    ordered.reserve(characters.size());
+    for (const auto& g : characters)
+    {
+        if (g.character.direction() == QChar::DirR || g.character.direction() == QChar::DirAL)
+            return result;
+        if (g.fontSize >= 5.0 && g.boundingBox.boundingRect().isValid()) ordered.push_back(&g);
+    }
+    std::sort(ordered.begin(), ordered.end(), [](auto a, auto b) { return a->position.y() > b->position.y(); });
+    struct Gap { qreal left, right, y, font, start, end; size_t row; };
+    std::vector<Gap> gaps;
+    size_t row = 0;
+    for (size_t i=0; i<ordered.size();)
+    {
+        const auto *first=ordered[i];
+        const qreal baseline=first->position.y(), size=first->fontSize;
+        size_t j=i+1;
+        while(j<ordered.size() && baseline-ordered[j]->position.y() <= .22*qMin(size,ordered[j]->fontSize)) ++j;
+        std::vector<const TextCharacter*> glyphs;
+        for(size_t k=i;k<j;++k)
+            if (ordered[k]->fontSize >= .85*size && ordered[k]->fontSize <= 1.15*size)
+                glyphs.push_back(ordered[k]);
+        i=j;
+        if(glyphs.size()<24) continue;
+        ++row;
+        std::sort(glyphs.begin(), glyphs.end(), [](auto a, auto b) {
+            return a->boundingBox.boundingRect().left() < b->boundingBox.boundingRect().left();
+        });
+        const qreal start=glyphs.front()->boundingBox.boundingRect().left();
+        qreal end=start;
+        for(auto g:glyphs) end=qMax(end,g->boundingBox.boundingRect().right());
+        qreal right=start;
+        for(size_t k=0;k<glyphs.size();++k)
+        {
+            const auto *g=glyphs[k];
+            const auto box=g->boundingBox.boundingRect();
+            if(k>=12 && k+12<=glyphs.size() && !g->character.isSpace() &&
+                !glyphs[k-1]->character.isSpace() &&
+                right-start>=6*size && end-box.left()>=6*size &&
+                box.left()-right >= .60*size && box.left()-right <= 1.6*size)
+                gaps.push_back({right,box.left(),baseline,size,start,end,row});
+            right=qMax(right,box.right());
+        }
+    }
+    // Four neighboring rows must share a blank interval, not merely a
+    // similar gap width. The right-hand run must start at the same x.
+    for(size_t i=0;i<gaps.size();++i)
+    {
+        const auto& base=gaps[i];
+        qreal lo=base.left, hi=base.right, lastY=base.y;
+        size_t lastRow=base.row, count=1;
+        for(size_t j=i+1;j<gaps.size();++j)
+        {
+            const auto& g=gaps[j];
+            if(g.row==lastRow) continue;
+            if(g.row>lastRow+1 || lastY-g.y>2.6*base.font) break;
+            if(qAbs(g.font-base.font)>.15*base.font || qAbs(g.right-base.right)>.25*base.font ||
+                qAbs(g.start-base.start)>.6*base.font ||
+                qMin(hi,g.right)-qMax(lo,g.left)<.45*base.font) continue;
+            lo=qMax(lo,g.left); hi=qMin(hi,g.right); lastY=g.y; lastRow=g.row; ++count;
+        }
+        if(count>=4)
+        {
+            result.push_back({(lo+hi)*.5,lastY-.25*base.font,base.y+.25*base.font,base.font});
+        }
+    }
+    return result;
+}
+static bool crossesLunaGutter(const std::vector<LunaGutter>& gutters, qreal a, qreal b, qreal y)
+{
+    for(const auto& g:gutters)
+        if(y>=g.loY && y<=g.hiY && qMin(a,b)<g.x && qMax(a,b)>g.x)
+            return true;
+    return false;
+}
+
 '''
 INTRO = "/// Nearest character found by the spatial index of text characters\n"
 BEFORE_LINE = r'''            if (info.squaredDistance < maximalDistance * maximalDistance && // 1)
                 std::fabs(characters[i].position.y() - characters[info.index].position.y()) < fontSizeMin * m_settings.charactersOnLineSensitivity && // 2)
                 fontSizeMax / fontSizeMin < m_settings.fontSensitivity) // 3)
 '''
-AFTER_LINE = r'''            const bool nativeSameLine =
+AFTER_LINE = r'''            if (crossesLunaGutter(narrowGutters, characters[i].position.x(), characters[info.index].position.x(),
+                                  (characters[i].position.y()+characters[info.index].position.y())*.5)) continue;
+            const bool nativeSameLine =
                 info.squaredDistance < maximalDistance * maximalDistance &&
                 std::fabs(characters[i].position.y() - characters[info.index].position.y()) <
                     fontSizeMin * m_settings.charactersOnLineSensitivity &&
@@ -113,7 +202,8 @@ AFTER_LINE = r'''            const bool nativeSameLine =
 '''
 BEFORE_SCRIPT_SETUP = r'''    PDFUnionFindAlgorithm<size_t> textLinesUF(characterCount);
 '''
-AFTER_SCRIPT_SETUP = r'''    PDFUnionFindAlgorithm<size_t> textLinesUF(characterCount);
+AFTER_SCRIPT_SETUP = r'''    const auto narrowGutters = findLunaNarrowGutters(characters, angle);
+    PDFUnionFindAlgorithm<size_t> textLinesUF(characterCount);
     // Attach raised/lowered components only after normal line edges are known.
     // A citation between two body baselines must never weld those two lines.
     struct ScriptEdge { size_t small; size_t base; };
@@ -197,6 +287,7 @@ AFTER_ROW_FRAGMENTS = r'''    // A wide justified space after a citation can lea
                 const qreal a = qMin(x.right,y.right), b = qMax(x.left,y.left);
                 if (b < a || b-a > .90*font) continue;
                 const qreal base = (x.baseline+y.baseline)*.5;
+                if (crossesLunaGutter(narrowGutters, x.left, y.left, base)) continue;
                 // A neighboring line must span and extend well beyond
                 // both edges. The two supports must be distinct rows.
                 std::vector<qreal> support;

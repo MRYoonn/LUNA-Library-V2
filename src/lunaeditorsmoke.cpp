@@ -666,6 +666,50 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             tight.contains(QStringLiteral("RIGHT COLUMN")) ||
             tight!=copy(narrow,{210,-87},{44,-45}))
             return fail("Same-baseline fragment recovery crossed a real narrow gutter");
+        // Normal glyph advances can make PDF4QT join even a repeated 7.8pt
+        // gutter *before* fragment recovery. Ragged right lengths and a 2pt
+        // baseline offset are intentional: neither should defeat the split.
+        pdf::PDFTextLayout normalGutter;
+        QStringList expectedLeft, expectedRight;
+        for(int i=0;i<5;++i) {
+            const qreal y=45+14*i;
+            const QString left=QStringLiteral("LEFT COLUMN %1 abcdefghijklmnopqrstuvw").arg(i+1);
+            const QString right=QStringLiteral("RIGHT COLUMN %1 abcdefghijklmnopqrstuv").arg(i+1).chopped((i%3)*4);
+            expectedLeft.append(left); expectedRight.append(right);
+            line(normalGutter,45,y,left);
+            line(normalGutter,next,y+2,right);
+        }
+        normalGutter.perform();
+        const QPointF la(44,-45), lb(boundary-1,-101);
+        const QPointF ra(next-.2,-47), rb(next+(expectedRight.back().size()-1)*5+3,-103);
+        const auto leftCopy=copy(normalGutter,la,lb);
+        const auto rightCopy=copy(normalGutter,ra,rb);
+        const QPointF crossEnd(next+12,-61);
+        const auto across=copy(normalGutter,la,crossEnd);
+        if (leftCopy != expectedLeft.join(' ') || rightCopy != expectedRight.join(' ') ||
+            leftCopy!=copy(normalGutter,lb,la) || rightCopy!=copy(normalGutter,rb,ra) ||
+            !across.startsWith(expectedLeft.join(' ')) || !across.contains(expectedRight.front()) ||
+            across!=copy(normalGutter,crossEnd,la))
+            return fail("Native line union swallowed a recurring narrow two-column gutter");
+        // Real, explicitly encoded word spaces at an identical x position
+        // are not proof of a column, even across five body lines.
+        pdf::PDFTextLayout explicitSpaces;
+        QStringList expectedRows;
+        for(int i=0;i<5;++i) {
+            const qreal y=45+14*i;
+            const QString left=QStringLiteral("ROW %1 ordinary sentence across a gap").arg(i+1);
+            const QString right=QStringLiteral("continues normally on the same row");
+            const qreal last=45+(left.size()-1)*5+4.35;
+            line(explicitSpaces,45,y,left);
+            line(explicitSpaces,last+1.0,y,QStringLiteral(" "),10,5);
+            line(explicitSpaces,last+7.8,y,right);
+            expectedRows.append(left+QStringLiteral(" ")+right);
+        }
+        explicitSpaces.perform();
+        const auto normal=copy(explicitSpaces,{44,-45},{500,-101});
+        if(normal!=expectedRows.join(' ') || normal!=copy(explicitSpaces,{500,-101},{44,-45}))
+            return fail("Explicit wide word spaces became false column gutters");
+
     }
     checkpoint("Reader phase: inline superscript/subscript native selection and copy order");
     // Page 2 contains independently typeset raised (sp3) and lowered (CF3)

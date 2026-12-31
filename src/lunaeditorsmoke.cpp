@@ -805,6 +805,67 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
            copy(indents,il,ie)!=copy(indents,ie,il) || copy(indents,ir,ire)!=copy(indents,ire,ir))
             return fail("Indented and ragged body rows must retain a shared physical column gutter");
 
+
+        // Two separate text bands with a spanning title between them.
+        // Source order is coherent within the first band, even when the
+        // generic block precedence has other content between these lanes.
+        pdf::PDFTextLayout crossFlow;
+        QStringList capLeft,capRight;
+        const qreal flowX=40,flowR=320,flowY=70,flowPitch=14,flowFont=10,flowAdv=5;
+        for(int i=0;i<6;++i){
+            capLeft.append(QStringLiteral("CAPTION LEFT %1 ordinary reading text across line").arg(i+1));
+            line(crossFlow,flowX,flowY+i*flowPitch,capLeft.back(),flowFont,flowAdv);
+        }
+        for(int i=0;i<6;++i){
+            capRight.append(QStringLiteral("CAPTION RIGHT %1 separate description of figure").arg(i+1));
+            line(crossFlow,flowR,flowY+i*flowPitch,capRight.back(),flowFont,flowAdv);
+        }
+        line(crossFlow,40,180,QStringLiteral("FULL WIDTH HEADING spans both body columns but belongs to section below"),10,5);
+        for(int i=0;i<6;++i)line(crossFlow,flowX,210+i*flowPitch,QStringLiteral("BODY LEFT %1 unrelated paragraph in other region").arg(i+1),flowFont,flowAdv);
+        for(int i=0;i<6;++i)line(crossFlow,flowR,210+i*flowPitch,QStringLiteral("BODY RIGHT %1 unrelated paragraph in other region").arg(i+1),flowFont,flowAdv);
+        crossFlow.perform();
+        // Native layout cache must retain source order and copy order
+        // while highlight ranges remain sorted by physical pointers.
+        pdf::PDFTextLayoutStorage flowCache(1);
+        flowCache.setTextLayout(0,crossFlow);
+        auto flowLayout=flowCache.getTextLayout(0);
+        const QPointF flowStart(flowX+4*flowAdv+.2,-(flowY+4*flowPitch));
+        const QPointF flowEnd(flowR+12*flowAdv+3.4,-(flowY+flowPitch));
+        const QString expectedFlow=capLeft[4].mid(4)+QStringLiteral(" ")+capLeft[5]+QStringLiteral(" ")+capRight[0]+QStringLiteral(" ")+capRight[1].left(13);
+        auto flowSelection=flowLayout.createTextSelection(0,flowStart,flowEnd);
+        if(flowSelection.isEmpty() ||
+           std::any_of(flowSelection.begin(),flowSelection.end(),[](const auto& item){return item.copyOrdinal==std::numeric_limits<quint32>::max();}) ||
+           flowLayout.getTextFromSelection(flowSelection,0).simplified()!=expectedFlow ||
+           copy(flowLayout,flowEnd,flowStart)!=expectedFlow)
+            return fail("Source-ordered cross-column selection failed across cached caption bands");
+        // Row-interleaved and reversed content streams must not override
+        // otherwise valid geometry-based column selection.
+        for(bool reverseStream:{false,true}){
+            pdf::PDFTextLayout stream;
+            QStringList left,right;
+            for(int i=0;i<5;++i){
+                left.append(QStringLiteral("LEFT ROW %1 ordinary paragraph text stays in lane").arg(i+1));
+                right.append(QStringLiteral("RIGHT ROW %1 independent paragraph text stays in lane").arg(i+1));
+            }
+            if(reverseStream){
+                for(int i=0;i<5;++i)line(stream,flowR,flowY+i*flowPitch,right[i],flowFont,flowAdv);
+                for(int i=0;i<5;++i)line(stream,flowX,flowY+i*flowPitch,left[i],flowFont,flowAdv);
+            } else {
+                for(int i=0;i<5;++i){
+                    line(stream,flowX,flowY+i*flowPitch,left[i],flowFont,flowAdv);
+                    line(stream,flowR,flowY+i*flowPitch,right[i],flowFont,flowAdv);
+                }
+            }
+            stream.perform();
+            const QPointF a(flowX+.2,-(flowY+3*flowPitch)),b(flowR+12*flowAdv+3.4,-(flowY+flowPitch));
+            const auto selection=stream.createTextSelection(0,a,b);
+            const QString expected=left[3]+QStringLiteral(" ")+left[4]+QStringLiteral(" ")+right[0]+QStringLiteral(" ")+right[1].left(13);
+            if(selection.isEmpty() ||
+               std::any_of(selection.begin(),selection.end(),[](const auto& item){return item.copyOrdinal!=std::numeric_limits<quint32>::max();}) ||
+               stream.getTextFromSelection(selection,0).simplified()!=expected || copy(stream,b,a)!=expected)
+                return fail("Interleaved or reversed source stream displaced geometric column order");
+        }
+
         // Real, explicitly encoded word spaces at an identical x position
         // are not proof of a column, even across five body lines.
         pdf::PDFTextLayout explicitSpaces;

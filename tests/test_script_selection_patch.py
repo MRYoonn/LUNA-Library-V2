@@ -62,6 +62,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             patch.BEFORE_COLUMN_ORDER + "\n" +
             patch.BEFORE_READING_RANGE + "\n" + patch.BEFORE_COPY_RANGE
         ).encode("utf-8")
+        original += "".join(before for i, (before, _) in enumerate(patch.SOURCE_ORDER_PATCHES) if i not in (0, 4)).encode("utf-8")
         pinned = patch.PINNED_BLOB_SHA1
         try:
             blob = b"blob " + str(len(original)).encode() + b"\x00" + original
@@ -112,6 +113,23 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
         ):
             self.assertIn(required, native, required)
 
+    def test_source_order_header_patch_fails_closed(self):
+        self.assertEqual(patch.PINNED_LAYOUT_HEADER_SHA1, "5a07185345fde9a4b2f90511a6736d5834a6486e")
+        with self.assertRaisesRegex(ValueError, "header blob SHA mismatch"):
+            patch.patch_layout_header_bytes(b"not pinned")
+        original = "".join(before for before, _ in patch.SOURCE_ORDER_HEADER_PATCHES).encode()
+        saved = patch.PINNED_LAYOUT_HEADER_SHA1
+        try:
+            patch.PINNED_LAYOUT_HEADER_SHA1 = hashlib.sha1(
+                b"blob " + str(len(original)).encode() + b"\x00" + original).hexdigest()
+            result = patch.patch_layout_header_bytes(original)
+            self.assertIn(b"getSourceOrdinal", result)
+            self.assertIn(b"copyOrdinal", result)
+            self.assertIn(b"addSourceOrderedItems", result)
+            self.assertIn(b"\r\n", patch.patch_layout_header_bytes(original.replace(b"\n", b"\r\n")))
+        finally:
+            patch.PINNED_LAYOUT_HEADER_SHA1 = saved
+
     def test_native_gutter_regressions_preserve_explicit_full_width_text(self):
         native = (ROOT / "src/lunaeditorsmoke.cpp").read_text(encoding="utf-8")
         for required in (
@@ -120,6 +138,8 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             "A skipped full-width row must never inherit an adjacent gutter",
             "Indented and ragged body rows must retain a shared physical column gutter",
             "Explicit wide word spaces became false column gutters",
+            "Source-ordered cross-column selection failed across cached caption bands",
+            "Interleaved or reversed source stream displaced geometric column order",
         ):
             self.assertIn(required, native)
 
@@ -134,6 +154,7 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             patch.BEFORE_COLUMN_ORDER + "\n" +
             patch.BEFORE_READING_RANGE + "\n" + patch.BEFORE_COPY_RANGE
         ).encode("utf-8")
+        original += "".join(before for i, (before, _) in enumerate(patch.SOURCE_ORDER_PATCHES) if i not in (0, 4)).encode("utf-8")
         digest = hashlib.sha1(
             b"blob " + str(len(original)).encode() + b"\x00" + original
         ).hexdigest()
@@ -148,6 +169,10 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             damaged = patched.replace(b"ratio < 1.10", b"ratio < 1.01")
             with self.assertRaisesRegex(ValueError, "Unexpected script-patched|reverse to pinned upstream"):
                 verify_pinned_text_layout(damaged)
+            damaged_source = patched.replace(b"bestGap=2.0", b"bestGap=1.0")
+            self.assertNotEqual(damaged_source, patched)
+            with self.assertRaisesRegex(ValueError, "Unexpected script-patched|reverse to pinned upstream"):
+                verify_pinned_text_layout(damaged_source)
             with self.assertRaisesRegex(ValueError, "Unrecognized pinned"):
                 verify_pinned_text_layout(b"unapproved upstream")
         finally:

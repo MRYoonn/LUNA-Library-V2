@@ -21,7 +21,7 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
             BEFORE_ROW_FRAGMENTS, AFTER_ROW_FRAGMENTS,
             BEFORE_SPACE, AFTER_SPACE, MARKER, BEFORE_HORIZONTAL_BLOCK,
             AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER,
-            BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER, BEFORE_READING_RANGE, AFTER_READING_RANGE, BEFORE_COPY_RANGE, AFTER_COPY_RANGE,
+            BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER, BEFORE_READING_RANGE, AFTER_READING_RANGE, BEFORE_COPY_RANGE, AFTER_COPY_RANGE, SOURCE_ORDER_PATCHES,
         )
     else:
         from patch_script_text_layout import (
@@ -30,7 +30,7 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
             BEFORE_ROW_FRAGMENTS, AFTER_ROW_FRAGMENTS,
             BEFORE_SPACE, AFTER_SPACE, MARKER, BEFORE_HORIZONTAL_BLOCK,
             AFTER_HORIZONTAL_BLOCK, BEFORE_HORIZONTAL_ORDER, AFTER_HORIZONTAL_ORDER,
-            BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER, BEFORE_READING_RANGE, AFTER_READING_RANGE, BEFORE_COPY_RANGE, AFTER_COPY_RANGE,
+            BEFORE_COLUMN_ORDER, AFTER_COLUMN_ORDER, BEFORE_READING_RANGE, AFTER_READING_RANGE, BEFORE_COPY_RANGE, AFTER_COPY_RANGE, SOURCE_ORDER_PATCHES,
         )
 
     def git_blob_sha(payload: bytes) -> str:
@@ -46,6 +46,11 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     source = normalized.decode('utf-8')
     if source.count(MARKER) != 1:
         raise ValueError('Unrecognized pinned PDFTextLayout source; refuse selection display patch')
+    patched_source = source
+    for before, after in reversed(SOURCE_ORDER_PATCHES):
+        if source.count(after) != 1:
+            raise ValueError('Unexpected script-patched PDFTextLayout source-order modifications')
+        source = source.replace(after, before, 1)
     for exact in (HELPER, AFTER_LINE, AFTER_SCRIPT_SETUP, AFTER_SCRIPT_ATTACH, AFTER_ROW_FRAGMENTS,
                   AFTER_SPACE, AFTER_HORIZONTAL_BLOCK, AFTER_HORIZONTAL_ORDER,
                   AFTER_COLUMN_ORDER, AFTER_READING_RANGE, AFTER_COPY_RANGE):
@@ -65,7 +70,7 @@ def verify_pinned_text_layout(normalized: bytes) -> str:
     ).replace(AFTER_ROW_FRAGMENTS, BEFORE_ROW_FRAGMENTS, 1)
     if upstream.count(INTRO) != 1 or git_blob_sha(upstream.encode('utf-8')) != PINNED_BLOB_SHA1:
         raise ValueError('Script-patched PDFTextLayout does not reverse to pinned upstream')
-    return source
+    return patched_source
 
 
 def patch_highlight_hover(root):

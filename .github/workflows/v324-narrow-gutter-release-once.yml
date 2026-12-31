@@ -1,0 +1,109 @@
+name: Publish verified LUNA v324 narrow column gutter selection fix
+on:
+  push:
+    branches: [release/v0.9.0.324-narrow-gutter]
+    paths: [.github/workflows/v324-narrow-gutter-release-once.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: luna-v324-release-once
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MRYoonn/LUNA-Library-V2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: '26eaf63153092cb6542fca67cec107ff9c0fd08c'
+      BUILD_RUN: '52907076425'
+      TAG: 'v0.9.0.324'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify approved exact source and passing Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = MRYoonn/LUNA-Library-V2
+          test "$GITHUB_REF_NAME" = release/v0.9.0.324-narrow-gutter
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = .github/workflows/v324-narrow-gutter-release-once.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.head_sha + ":" + .conclusion + ":" + .path')" = "$SOURCE_SHA:success:.github/workflows/build-windows.yml"
+          native="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/attempts/1/jobs?per_page=100" --jq '.jobs[].steps[]? | select(.name == "Native annotated text selection and clipboard round trip") | .conclusion')"
+          test "$native" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq .run_attempt)" = 1
+          tabs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/attempts/1/jobs?per_page=100" --jq '.jobs[].steps[]? | select(.name == "Production native tabs, library and fresh-process memo restoration") | .conclusion')"
+          test "$tabs" = success
+          for gate in "Evaluate checksum-pinned real public PDF bibliography corpus" "Native Windows Qt 125 and 150 percent layout checks" "Verify tagged portable release manifest and file hashes (offline)" "Upload LUNA Windows portable artifact"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/attempts/1/jobs?per_page=100" --jq ".jobs[].steps[]? | select(.name == \"$gate\") | .conclusion")" = success
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v0.9.0.323
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refuse to overwrite"
+            exit 1
+          fi
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+      - name: Verify native translation evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '.artifacts[] | select(.id == 18312149836 and .name == "LUNA-UI-Synthetic" and .expired == false) | .id' | grep -qx 18312149836
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18312149836/zip" > synthetic.zip
+          unzip -q synthetic.zip -d synthetic
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          files = list(Path('synthetic').rglob('integrated/summary.json'))
+          assert len(files) == 1
+          report = json.loads(files[0].read_text(encoding='utf-8'))
+          assert report['accepted'] is True and len(report['runs']) == 3
+          for group in report['runs']:
+              edited = [r for r in group['runs'] if r['processPhase'] == 'edit']
+              assert len(edited) == 1 and edited[0]['nativeTranslationAddOpenUnlink'] is True
+              assert edited[0]['firstOpenToolbarIconCenters'] is True
+          PY
+      - name: Assemble exact CI artifact and verify updater hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '.artifacts[] | select(.id == 18313267330 and .name == "LUNA-Windows-Portable" and .expired == false) | .id' | grep -qx 18313267330
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18313267330/zip" > portable.zip
+          unzip -q portable.zip -d portable
+          python -B -m tools.prepare_release --portable portable --destination dist --tag "$TAG" --source-run "$BUILD_RUN" --commit "$SOURCE_SHA"
+          cd dist
+          sha256sum LUNA-Windows-Portable.zip LUNA-Release.json > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          python - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          m=json.loads(Path('LUNA-Release.json').read_text())
+          assert m['schema']==2 and m['tag']==os.environ['TAG']
+          assert m['source_run']==int(os.environ['BUILD_RUN']) and m['commit']==os.environ['SOURCE_SHA']
+          assert hashlib.sha256(Path(m['zip']).read_bytes()).hexdigest()==m['sha256']
+          with zipfile.ZipFile(m['zip']) as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==sorted(f['path'] for f in m['files'])
+              assert json.loads(z.read('build-info.json'))['version']==m['tag']
+              for f in m['files']:
+                  data=z.read(f['path'])
+                  assert len(data)==f['size'] and hashlib.sha256(data).hexdigest()==f['sha256']
+          PY
+      - name: Stage draft with verified assets and publish stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          2단 PDF에서 좁고 반복되는 열 사이 여백을 한 문장으로 잘못 합치는 문제를 수정했습니다. 명시적 단어 공백은 유지하며 실제 열 이동과 같은 열 내 선택을 구별합니다. Windows 합성 PDF 선택·복사, 전체 통합 검증 및 공개 PDF 31개 서지 검증을 통과했습니다. 매우 좁은 여백과 개별 PDF 레이아웃은 추가 검증이 필요합니다.
+          Windows 검증: https://github.com/MRYoonn/LUNA-Library-V2/actions/runs/52907076425
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "LUNA Library v0.9.0.324 - 좁은 열 간격 텍스트 선택 개선" --notes-file release-notes.md --draft
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/LUNA-Windows-Portable.zip dist/LUNA-Release.json dist/SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name]|sort|join(",")')" = LUNA-Release.json,LUNA-Windows-Portable.zip,SHA256SUMS.txt
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease]|join(":")')" = true:false
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName,assets

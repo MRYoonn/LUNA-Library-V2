@@ -79,6 +79,11 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             self.assertIn("findLunaNarrowGutters(characters, angle)", result)
             self.assertIn("crossesLunaGutter(narrowGutters", result)
             self.assertIn("count>=4", result)
+            self.assertIn("findLunaLegacyGutters(characters, angle)", result)
+            self.assertIn("base.end-base.start < 36*base.font", result)
+            self.assertIn("matched.size()<4", result)
+            self.assertIn("matched.size()>=8?3:2", result)
+            self.assertIn("for(const auto* g:matched)", result)
             self.assertIn("!isLunaInlineScript(previousCharacter, currentCharacter)", result)
             self.assertIn("xMin < xMax && yMin == yMax", result)
             self.assertIn("horizontalDragHitsBlock || (itLineA == itLineB", result)
@@ -106,6 +111,17 @@ class ScriptSelectionPatchContracts(unittest.TestCase):
             'copied.contains(QStringLiteral("CF3-H"))',
         ):
             self.assertIn(required, native, required)
+
+    def test_native_gutter_regressions_preserve_explicit_full_width_text(self):
+        native = (ROOT / "src/lunaeditorsmoke.cpp").read_text(encoding="utf-8")
+        for required in (
+            "Trailing encoded whitespace defeated a real repeated blank column gutter",
+            "A short one-column heading allowed neighboring body columns to rejoin",
+            "A skipped full-width row must never inherit an adjacent gutter",
+            "Indented and ragged body rows must retain a shared physical column gutter",
+            "Explicit wide word spaces became false column gutters",
+        ):
+            self.assertIn(required, native)
 
     def test_performance_overlay_reverses_only_known_script_patch(self):
         # Build #194 failed because the performance gate required the

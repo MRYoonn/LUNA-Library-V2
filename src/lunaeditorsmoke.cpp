@@ -691,6 +691,120 @@ bool verifyEditorRoundTrip(pdfviewer::PDFEditorMainWindow& window,
             !across.startsWith(expectedLeft.join(' ')) || !across.contains(expectedRight.front()) ||
             across!=copy(normalGutter,crossEnd,la))
             return fail("Native line union swallowed a recurring narrow two-column gutter");
+        // A PDF producer may include one ordinary trailing space at the
+        // end of every body line; its ink box does not fill the real gutter.
+        pdf::PDFTextLayout trailingSpaces;
+        QStringList trailingLeft, trailingRight;
+        const qreal fs=8.25, av=4.15, pitch=10.75;
+        for (int i=0;i<6;++i)
+        {
+            const QString left=QStringLiteral("LEFT LANE %1 ordinary text with a trailing space").arg(i+1);
+            const QString right=QStringLiteral("RIGHT LANE %1 is separate body text").arg(i+1);
+            trailingLeft.append(left); trailingRight.append(right);
+            const qreal x=40, y=60+i*pitch;
+            line(trailingSpaces,x,y,left,fs,av);
+            QPainterPath spaceBox; spaceBox.addRect(QRectF(0,-fs*.2,av*.87,fs*.95));
+            const pdf::PDFGlyphOutline outline(spaceBox);
+            pdf::PDFTextCharacterInfo space; space.character=QChar(' '); space.outline=&outline;
+            space.fontSize=fs; space.advance=av*.87+6.8; space.matrix.translate(x+left.size()*av,-y);
+            trailingSpaces.addCharacter(space);
+            const qreal rightStart=x+left.size()*av+av*.87+6.8;
+            line(trailingSpaces,rightStart,y,right,fs,av);
+        }
+        trailingSpaces.perform();
+        const qreal endLeft=40+(trailingLeft.back().size()-1)*av+av*.8;
+        const qreal startRight=40+trailingLeft.front().size()*av+av*.87+6.8;
+        const qreal endRight=startRight+(trailingRight.back().size()-1)*av+av*.8;
+        const QPointF lStart(39,-60), lEnd(endLeft,-(60+5*pitch));
+        const QPointF rStart(startRight-.1,-60), rEnd(endRight,-(60+5*pitch));
+        if(copy(trailingSpaces,lStart,lEnd)!=trailingLeft.join(' ') ||
+           copy(trailingSpaces,rStart,rEnd)!=trailingRight.join(' ') ||
+           copy(trailingSpaces,lStart,lEnd)!=copy(trailingSpaces,lEnd,lStart))
+            return fail("Trailing encoded whitespace defeated a real repeated blank column gutter");
+
+
+        // A short heading can interrupt one column while the neighboring
+        // column continues. A detected gutter must not vanish in the last
+        // two body rows, and a truly spanning heading must stay intact.
+        pdf::PDFTextLayout mixedBand;
+        QStringList leftBody, rightBody;
+        const qreal x1=42, font=8.25, adv=4.15, rowPitch=10.75, y1=60;
+        const QString seed=QStringLiteral("LEFT BODY 1 regular paragraph before insertion");
+        const qreal x2=x1+seed.size()*adv+adv*.87+6.8;
+        auto ordinary=[&](int i) {
+            const QString l=QStringLiteral("LEFT BODY %1 regular paragraph before insertion").arg(i+1);
+            const QString r=QStringLiteral("RIGHT BODY %1 regular paragraph in other column").arg(i+1);
+            const qreal y=y1+i*rowPitch;
+            line(mixedBand,x1,y,l,font,adv);
+            QPainterPath spaceBox;spaceBox.addRect(QRectF(0,-font*.2,adv*.87,font*.95));
+            const pdf::PDFGlyphOutline outline(spaceBox);
+            pdf::PDFTextCharacterInfo sp;sp.character=QChar(' ');sp.outline=&outline;
+            sp.fontSize=font;sp.advance=adv*.87+6.8;sp.matrix.translate(x1+l.size()*adv,-y);
+            mixedBand.addCharacter(sp);
+            line(mixedBand,x2,y,r,font,adv);
+            leftBody.append(l);rightBody.append(r);
+        };
+        for(int i=0;i<5;++i) ordinary(i);
+        line(mixedBand,x1,y1+5*rowPitch,QStringLiteral("Section heading"),font,adv);
+        leftBody.append(QStringLiteral("Section heading"));
+        line(mixedBand,x2,y1+5*rowPitch,QStringLiteral("RIGHT BODY 6 continues through heading row"),font,adv);
+        rightBody.append(QStringLiteral("RIGHT BODY 6 continues through heading row"));
+        for(int i=6;i<8;++i) ordinary(i);
+        const QString full=QStringLiteral("A genuinely full width heading crosses both text columns without any physical gutter");
+        const qreal fullY=y1+9*rowPitch;
+        line(mixedBand,x1,fullY,full,font,adv);
+        mixedBand.perform();
+        const QPointF endL(x1+(leftBody.back().size()-1)*adv+adv*.8,-(y1+7*rowPitch));
+        const QString lower=copy(mixedBand,{x1-.1,-(y1+4*rowPitch)},endL);
+        if(lower!=leftBody.mid(4).join(' ') || lower!=copy(mixedBand,endL,{x1-.1,-(y1+4*rowPitch)}))
+            return fail("A short one-column heading allowed neighboring body columns to rejoin");
+        if(copy(mixedBand,{x1-.1,-fullY},{x1+(full.size()-1)*adv+adv*.8,-fullY})!=full)
+            return fail("A spanning heading was split by an inferred gutter");
+
+
+        pdf::PDFTextLayout intervening;
+        const QString leftRow=QStringLiteral("LEFT PARAGRAPH ordinary words and sentence fragments");
+        const QString rightRow=QStringLiteral("RIGHT PARAGRAPH independent words and sentences");
+        const qreal leftStart=40, rightStart2=leftStart+leftRow.size()*adv+7.5;
+        const QString spanning=QStringLiteral("Full width row intentionally joins the two halves into one continuous sentence without a gutter");
+        for(int i=0;i<9;++i) {
+            const qreal y=60+i*rowPitch;
+            if(i==4) line(intervening,leftStart,y,spanning,font,adv);
+            else {
+                line(intervening,leftStart,y,leftRow,font,adv);
+                line(intervening,rightStart2,y,rightRow,font,adv);
+            }
+        }
+        intervening.perform();
+        if(copy(intervening,{leftStart-.1,-(60+4*rowPitch)},
+                {leftStart+(spanning.size()-1)*adv+adv*.8,-(60+4*rowPitch)})!=spanning)
+            return fail("A skipped full-width row must never inherit an adjacent gutter");
+
+
+        pdf::PDFTextLayout indents;
+        QStringList indentLeft,indentRight;
+        const QString indentSeed=QStringLiteral("LEFT BODY 1 regular paragraph before indentation");
+        const qreal indentX=40+indentSeed.size()*adv+adv*.87+6.8;
+        for(int i=0;i<7;++i){
+            const qreal y=60+i*rowPitch;
+            const QString l=QStringLiteral("LEFT BODY %1 regular paragraph before indentation").arg(i+1).chopped((i%3)*2);
+            const QString r=QStringLiteral("RIGHT BODY %1 separate numbered paragraph begins").arg(i+1);
+            indentLeft.append(l);indentRight.append(r);
+            line(indents,40,y,l,font,adv);
+            QPainterPath spaceBox;spaceBox.addRect(QRectF(0,-font*.2,adv*.87,font*.95));
+            const pdf::PDFGlyphOutline outline(spaceBox);
+            pdf::PDFTextCharacterInfo sp;sp.character=QChar(' ');sp.outline=&outline;
+            sp.fontSize=font;sp.advance=adv*.87+6.8;sp.matrix.translate(40+l.size()*adv,-y);
+            indents.addCharacter(sp);
+            line(indents,indentX+(i%2)*12,y,r,font,adv);
+        }
+        indents.perform();
+        const QPointF il(39,-60),ie(40+(indentLeft.back().size()-1)*adv+adv*.8,-(60+6*rowPitch));
+        const QPointF ir(indentX-.1,-60),ire(indentX+(indentRight.back().size()-1)*adv+adv*.8,-(60+6*rowPitch));
+        if(copy(indents,il,ie)!=indentLeft.join(' ') || copy(indents,ir,ire)!=indentRight.join(' ') ||
+           copy(indents,il,ie)!=copy(indents,ie,il) || copy(indents,ir,ire)!=copy(indents,ire,ir))
+            return fail("Indented and ragged body rows must retain a shared physical column gutter");
+
         // Real, explicitly encoded word spaces at an identical x position
         // are not proof of a column, even across five body lines.
         pdf::PDFTextLayout explicitSpaces;

@@ -95,7 +95,7 @@ static bool isLunaAdjacentBodyRun(const TextCharacter& a, const TextCharacter& b
 // explicit word spaces, ragged single rows and rotated/RTL text are not
 // evidence of a separate column.
 struct LunaGutter { qreal x, loY, hiY, font; };
-static std::vector<LunaGutter> findLunaNarrowGutters(const TextCharacters& characters, qreal angle)
+static std::vector<LunaGutter> findLunaLegacyGutters(const TextCharacters& characters, qreal angle)
 {
     std::vector<LunaGutter> result;
     if ((angle > 2.0 && angle < 358.0) || characters.size() < 80 || characters.size() > 20000)
@@ -167,6 +167,114 @@ static std::vector<LunaGutter> findLunaNarrowGutters(const TextCharacters& chara
         }
     }
     return result;
+}
+static std::vector<LunaGutter> findLunaNarrowGutters(const TextCharacters& characters, qreal angle)
+{
+    std::vector<LunaGutter> result = findLunaLegacyGutters(characters, angle);
+    if ((angle > 2.0 && angle < 358.0) || characters.size() < 80 || characters.size() > 20000)
+        return result;
+    std::vector<const TextCharacter*> ordered;
+    ordered.reserve(characters.size());
+    for (const auto& g : characters)
+    {
+        if (g.character.direction() == QChar::DirR || g.character.direction() == QChar::DirAL)
+            return result;
+        if (g.fontSize >= 5.0 && g.boundingBox.boundingRect().isValid()) ordered.push_back(&g);
+    }
+    std::sort(ordered.begin(), ordered.end(), [](auto a, auto b) { return a->position.y() > b->position.y(); });
+    struct Gap { qreal left, right, y, font, start, end; size_t row; };
+    std::vector<Gap> gaps;
+    size_t row = 0;
+    for (size_t i=0; i<ordered.size();)
+    {
+        const auto *first=ordered[i];
+        const qreal baseline=first->position.y(), size=first->fontSize;
+        size_t j=i+1;
+        while(j<ordered.size() && baseline-ordered[j]->position.y() <= .22*qMin(size,ordered[j]->fontSize)) ++j;
+        std::vector<const TextCharacter*> glyphs;
+        for(size_t k=i;k<j;++k)
+            if (ordered[k]->fontSize >= .85*size && ordered[k]->fontSize <= 1.15*size)
+                glyphs.push_back(ordered[k]);
+        i=j;
+        if(glyphs.size()<24) continue;
+        ++row;
+        std::sort(glyphs.begin(), glyphs.end(), [](auto a, auto b) {
+            return a->boundingBox.boundingRect().left() < b->boundingBox.boundingRect().left();
+        });
+        const qreal start=glyphs.front()->boundingBox.boundingRect().left();
+        qreal end=start;
+        for(auto g:glyphs) end=qMax(end,g->boundingBox.boundingRect().right());
+        qreal right=start;
+        for(size_t k=0;k<glyphs.size();++k)
+        {
+            const auto *g=glyphs[k];
+            const auto box=g->boundingBox.boundingRect();
+            if(k>=12 && k+12<=glyphs.size() && !g->character.isSpace() &&
+                right-start>=6*size && end-box.left()>=6*size &&
+                box.left()-right >= .60*size)
+                gaps.push_back({right,box.left(),baseline,size,start,end,row});
+            right=qMax(right,box.right());
+        }
+    }
+    // Four neighboring rows must share a blank interval, not merely a
+    // similar gap width. The right-hand run must start at the same x.
+    for(size_t i=0;i<gaps.size();++i)
+    {
+        const auto& base=gaps[i];
+        // Start only in a plausible body gutter, then accept ragged endings
+        // and indented starts when the same physical corridor remains empty.
+        if (base.right-base.left > 3.5*base.font ||
+            base.end-base.start < 36*base.font ||
+            base.left-base.start < 12*base.font ||
+            base.end-base.right < 12*base.font) continue;
+        qreal lo=base.left, hi=base.right, lastY=base.y;
+        size_t lastRow=base.row;
+        std::vector<const Gap*> matched{&base};
+        auto compatible = [&](const Gap& g) {
+            return g.end-g.start>=36*g.font && qAbs(g.font-base.font)<=.15*base.font &&
+                qAbs(g.right-base.right)<=2.5*base.font &&
+                qAbs(g.start-base.start)<=2.5*base.font &&
+                qMin(hi,g.right)-qMax(lo,g.left)>=.45*base.font;
+        };
+        for(size_t j=i+1;j<gaps.size();++j)
+        {
+            const auto& g=gaps[j];
+            if(g.row==lastRow) continue;
+            if(g.row>lastRow+(matched.size()>=8?3:2) || lastY-g.y>(matched.size()>=8?5.0:4.0)*base.font) break;
+            if(!compatible(g)) continue;
+            lo=qMax(lo,g.left); hi=qMin(hi,g.right); lastY=g.y; lastRow=g.row;
+            matched.push_back(&g);
+        }
+        if(matched.size()<4) continue;
+        lastY=base.y; lastRow=base.row;
+        for(size_t j=i;j>0;)
+        {
+            const auto& g=gaps[--j];
+            if(g.row==lastRow) continue;
+            if(lastRow>g.row+(matched.size()>=8?3:2) || g.y-lastY>(matched.size()>=8?5.0:4.0)*base.font) break;
+            if(!compatible(g)) continue;
+            lo=qMax(lo,g.left); hi=qMin(hi,g.right); lastY=g.y; lastRow=g.row;
+            matched.push_back(&g);
+        }
+        // Only mark rows that independently exhibit the physical gap.
+        // Never split a full-width heading between two columns simply
+        // because its baseline is inside a confirmed column band.
+        for(const auto* g:matched)
+            result.push_back({(lo+hi)*.5,g->y-.34*base.font,g->y+.34*base.font,base.font});
+    }
+    // Collapse repeated evidence from overlapping seed rows. Keep
+    // distinct corridors (e.g. different columns), not O(rows^2) copies.
+    std::sort(result.begin(),result.end(),[](const LunaGutter& a,const LunaGutter& b) {
+        return std::tie(a.loY,a.x)<std::tie(b.loY,b.x);
+    });
+    std::vector<LunaGutter> unique;
+    for(const auto& g:result)
+    {
+        if(!unique.empty() && qAbs(unique.back().loY-g.loY)<.05*g.font &&
+           qAbs(unique.back().x-g.x)<.10*g.font) continue;
+        unique.push_back(g);
+    }
+    return unique;
 }
 static bool crossesLunaGutter(const std::vector<LunaGutter>& gutters, qreal a, qreal b, qreal y)
 {
